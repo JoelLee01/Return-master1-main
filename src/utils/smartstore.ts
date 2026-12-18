@@ -1,5 +1,12 @@
 import { ReturnItem, SmartStoreProductInfo, ProductInfo } from '@/types/returns';
-import { normalizeOptionForMatching, optionMatchScoreByGroups, optionScoreByCommaParts } from '@/utils/optionMatching';
+import {
+  normalizeOptionForMatching,
+  optionMatchScoreByGroups,
+  optionScoreByCommaParts,
+  extractLetterSize,
+  letterSizesConflict,
+  pickBestOptionCandidate
+} from '@/utils/optionMatching';
 
 // 색상 추출 헬퍼 함수
 function extractColorFromOption(optionText: string): string | null {
@@ -21,12 +28,7 @@ function extractColorFromOption(optionText: string): string | null {
   return null;
 }
 
-// 옵션에서 사이즈 추출 (M, L, XL, S 등) - 블랙,M vs 블랙,XL 오매칭 방지
-function extractSizeFromOption(optionText: string): string | null {
-  const lower = optionText.toLowerCase().replace(/\s/g, '');
-  const m = lower.match(/\b(xxl|xl|l|m|s)\b/);
-  return m ? m[1] : null;
-}
+// 옵션에서 사이즈 추출 — optionMatching.extractLetterSize 사용 (2XL≠XL)
 
 /**
  * 스마트스토어 매칭 시퀀스 (상품코드 기반)
@@ -146,7 +148,7 @@ export function matchProductWithSmartStoreCode(
     
     const returnOptionRaw = returnItem.optionName.toLowerCase().trim();
     const returnOptionName = normalizeOptionForMatching(returnItem.optionName).toLowerCase().trim();
-    const returnSize = extractSizeFromOption(returnOptionRaw);
+    const returnSize = extractLetterSize(returnOptionRaw);
 
     // 모든 후보에 대해 매칭 점수 계산 (그룹 매칭 + 기존 로직, (~55)(~66)(~77) 무시)
     const scoredCandidates = cellmateMatches.map(product => {
@@ -155,14 +157,18 @@ export function matchProductWithSmartStoreCode(
       }
 
       const productOptionName = normalizeOptionForMatching(product.optionName).toLowerCase().trim();
-      const productSize = extractSizeFromOption(product.optionName);
+      const productSize = extractLetterSize(product.optionName);
 
-      // 사이즈 불일치 시 0점 (블랙,M vs 블랙,XL 등 6808 이슈 방지)
-      if (returnSize && productSize && returnSize !== productSize) {
+      // 사이즈 불일치 시 0점 (블랙,M vs 블랙,XL / XL vs 2XL)
+      if (letterSizesConflict(returnSize, productSize)) {
         return { product, score: 0, reason: `사이즈 불일치 (${returnSize} vs ${productSize})` };
       }
 
-      const groupScore = optionMatchScoreByGroups(returnOptionRaw, product.optionName);
+      const groupScore = optionMatchScoreByGroups(returnOptionRaw, product.optionName, {
+        productCode: product.customProductCode || product.zigzagProductCode || smartStoreMatch?.productCode,
+        productName: product.productName,
+        purchaseName: product.purchaseName
+      });
       let score = 0;
       let reason = '';
 
@@ -209,24 +215,35 @@ export function matchProductWithSmartStoreCode(
       console.log(`  ${index + 1}. ${item.product.optionName} (${item.reason}, 점수: ${item.score})`);
     });
 
-    // 최고 점수 상품 선택 (점수가 30 이상인 경우만)
+    // 최고 점수 상품 선택 (점수가 50 이상인 경우만) — 낮은 점수/첫 후보 폴백 금지
     const bestMatch = scoredCandidates[0];
-    if (bestMatch.score >= 30) {
+    if (bestMatch.score >= 50) {
       finalMatch = bestMatch.product;
       console.log(`✅ 3단계 성공: 옵션명 매칭 "${bestMatch.product.optionName}" (${bestMatch.reason}, 점수: ${bestMatch.score})`);
     } else {
-      console.log(`❌ 3단계 실패: 최고 점수 ${bestMatch.score} (임계값 30 미달)`);
+      console.log(`❌ 3단계 실패: 최고 점수 ${bestMatch.score} (임계값 50 미달)`);
     }
   }
   
-  // 옵션명 매칭이 실패한 경우: 같은 사이즈인 상품 우선, 없으면 첫 번째
+  // 옵션명 매칭 실패 시: 같은 문자 사이즈 + 그룹 점수 재시도만 허용 (첫 후보 폴백 금지)
   if (!finalMatch) {
-    const returnSize = returnItem.optionName ? extractSizeFromOption(returnItem.optionName.toLowerCase()) : null;
-    const sameSizeMatch = returnSize
-      ? cellmateMatches.find(p => p.optionName && extractSizeFromOption(p.optionName.toLowerCase()) === returnSize)
-      : null;
-    finalMatch = sameSizeMatch || cellmateMatches[0];
-    console.log(`⚠️ 3단계: 옵션명 매칭 실패, ${sameSizeMatch ? '같은 사이즈 상품 사용' : '첫 번째 상품 사용'} "${finalMatch.productName}"`);
+    const picked = pickBestOptionCandidate(returnItem.optionName || '', cellmateMatches, {
+      minScore: 50,
+      productCodeHint: smartStoreMatch.productCode
+    });
+    if (picked) {
+      finalMatch = picked.candidate;
+      console.log(`⚠️ 3단계 재시도 성공: "${finalMatch.optionName}" (점수 ${picked.score})`);
+    } else {
+      console.log(`❌ 3단계: 옵션 확정 실패 — 바코드 미지정 (잘못된 첫 후보 사용 안 함)`);
+      return {
+        ...returnItem,
+        purchaseName: returnItem.purchaseName || smartStoreMatch.productName,
+        customProductCode: smartStoreMatch.productCode || returnItem.customProductCode,
+        matchType: '스마트스토어 상품코드만 매칭 (옵션 미확정)',
+        matchedProductName: smartStoreMatch.productName
+      };
+    }
   }
   
   // 3-4: 최종 바코드 검증 - 옵션명 일치 확인 ((~55)(~66)(~77) 제거 후 비교)
@@ -351,10 +368,19 @@ export function doubleCheckBarcodeWithOption(
     return returnItem;
   }
 
-  const groupScore = optionMatchScoreByGroups(returnOptionName, productOptionName);
+  const groupScore = optionMatchScoreByGroups(returnOptionName, productOptionName, {
+    productCode: matchedProduct.customProductCode || matchedProduct.zigzagProductCode || returnItem.customProductCode,
+    productName: matchedProduct.productName || returnItem.productName,
+    purchaseName: matchedProduct.purchaseName || returnItem.purchaseName
+  });
   if (groupScore >= 75) {
     console.log(`✅ 더블체크 통과: 그룹 매칭 ${groupScore}점`);
     return returnItem;
+  }
+
+  // 문자 사이즈 불일치면 즉시 재매칭
+  if (letterSizesConflict(extractLetterSize(returnOptionName), extractLetterSize(productOptionName))) {
+    console.log(`❌ 더블체크 실패: 사이즈 불일치 — 재매칭 시도`);
   }
 
   // 2. 유사도 계산 (0-100점)
@@ -458,7 +484,11 @@ export function doubleCheckBarcodeWithOption(
   const scoredMatches = optionMatches.map(product => {
     const productOption = (product.optionName || '').trim();
     const normalizedProductOption = normalizeOptionForMatching(productOption).toLowerCase().replace(/\s+/g, '');
-    const groupScore = optionMatchScoreByGroups(returnOptionName, productOption);
+    const groupScore = optionMatchScoreByGroups(returnOptionName, productOption, {
+      productCode: product.customProductCode || product.zigzagProductCode || returnItem.customProductCode,
+      productName: product.productName,
+      purchaseName: product.purchaseName
+    });
 
     const pName = (product.productName || '').toLowerCase().trim();
     const pPurchase = (product.purchaseName || '').toLowerCase().trim();
@@ -469,20 +499,26 @@ export function doubleCheckBarcodeWithOption(
     let score = 0;
     let matchType = '';
 
-    if (normalizedReturnOption === normalizedProductOption) {
+    if (letterSizesConflict(extractLetterSize(returnOptionName), extractLetterSize(productOption))) {
+      score = 0;
+      matchType = '사이즈 불일치';
+    } else if (normalizedReturnOption === normalizedProductOption) {
       score = productNameSimilarity >= 0.8 ? 100 : 98;
       matchType = productNameSimilarity >= 0.8 ? '옵션명 정확 일치 + 상품명 일치' : '옵션명 정확 일치 (상품명 다름)';
     } else if (groupScore >= 75) {
       score = Math.max(groupScore, 85);
       matchType = `그룹매칭 ${groupScore}점`;
-    } else if (normalizedReturnOption.includes(normalizedProductOption) ||
-               normalizedProductOption.includes(normalizedReturnOption)) {
+    } else if (groupScore > 0 && (normalizedReturnOption.includes(normalizedProductOption) ||
+               normalizedProductOption.includes(normalizedReturnOption))) {
       score = Math.max(85, groupScore);
       matchType = '옵션명 부분 일치';
-    } else {
+    } else if (groupScore > 0) {
       const optionSimilarity = calculateStringSimilarity(normalizedReturnOption, normalizedProductOption);
       score = Math.max(Math.round(optionSimilarity * 100), groupScore);
-      matchType = groupScore > 0 ? `그룹 ${groupScore}점` : `옵션명 유사도 ${score}점`;
+      matchType = `그룹 ${groupScore}점`;
+    } else {
+      score = 0;
+      matchType = '그룹 매칭 거부(버전/사이즈)';
     }
 
     if (normalizedReturnOption !== normalizedProductOption && productNameSimilarity < 0.5) {
