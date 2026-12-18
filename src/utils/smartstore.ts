@@ -6,6 +6,7 @@ import {
   extractLetterSize,
   letterSizesConflict,
   pickBestOptionCandidate,
+  pickBestWithFamilyFallback,
   isWrongDefaultVersionMatch
 } from '@/utils/optionMatching';
 
@@ -461,14 +462,14 @@ export function doubleCheckBarcodeWithOption(
     return returnItem;
   }
 
-  // 2209/6808: 기본 버전 룰로 먼저 재선택
+  // 2209/6808: 기본 버전 룰 + 패밀리 풀로 재선택 (좁은 후보에 노기모만 있어도 융기모 사입 검색)
   const codeHint =
     returnItem.productName ||
     returnItem.customProductCode ||
     matchedProduct.purchaseName ||
     matchedProduct.customProductCode ||
     '';
-  const pickedDefault = pickBestOptionCandidate(returnOptionName, optionMatches, {
+  const pickedDefault = pickBestWithFamilyFallback(returnOptionName, optionMatches, products, {
     minScore: 50,
     productCodeHint: codeHint,
     returnProductName: returnItem.productName,
@@ -476,7 +477,7 @@ export function doubleCheckBarcodeWithOption(
   });
   if (pickedDefault && pickedDefault.candidate.barcode && pickedDefault.candidate.barcode !== returnItem.barcode) {
     console.log(
-      `✅ 더블체크 기본버전 재매칭: "${returnOptionName}" → "${pickedDefault.candidate.optionName}" (${pickedDefault.score})`
+      `✅ 더블체크 패밀리 재매칭: "${returnOptionName}" → "${pickedDefault.candidate.optionName}" (${pickedDefault.score})`
     );
     return {
       ...returnItem,
@@ -484,7 +485,7 @@ export function doubleCheckBarcodeWithOption(
       purchaseName: pickedDefault.candidate.purchaseName || pickedDefault.candidate.productName,
       zigzagProductCode: pickedDefault.candidate.zigzagProductCode || returnItem.zigzagProductCode,
       customProductCode: pickedDefault.candidate.customProductCode || returnItem.customProductCode,
-      matchType: returnItem.matchType ? `${returnItem.matchType} (기본버전 재매칭)` : '기본버전 재매칭',
+      matchType: returnItem.matchType ? `${returnItem.matchType} (패밀리 재매칭)` : '패밀리 재매칭',
       matchedProductName: pickedDefault.candidate.productName,
       matchedProductOption: pickedDefault.candidate.optionName
     };

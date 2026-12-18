@@ -289,4 +289,43 @@ function assert(cond, msg) {
   assert(explicit?.barcode === 'B-10207420067', 'G4: explicit 노기모ver still matches');
 }
 
+// --- H. 좁은 노기모 리스팅만 있을 때 → 패밀리(사입 2209 융기모)로 복구 ---
+{
+  const narrowNogi = [
+    {
+      barcode: 'B-NOGI',
+      optionName: '노기모ver,아이보리,1,기본',
+      code: 'zz-nogi',
+      productName: '[노기모ver추가] 팬츠',
+      purchaseName: '2209'
+    }
+  ];
+  const allProducts = [
+    ...narrowNogi,
+    {
+      barcode: 'B-YUNG-REAL',
+      optionName: '아이보리,1,기본',
+      code: '2209',
+      productName: '융기모 팬츠 빅사이즈 겨울',
+      purchaseName: '2209'
+    },
+    {
+      barcode: 'B-YUNG-VER',
+      optionName: '융기모ver,아이보리,1,기본',
+      code: '2209',
+      productName: '융기모 팬츠',
+      purchaseName: '2209'
+    }
+  ];
+  // 좁은 풀만이면 null
+  assert(pickBest('아이보리,1기본', narrowNogi, '2209') === null, 'H1: narrow 노기모 only → null');
+  // 패밀리 풀이면 융기모
+  const familyPick = pickBest('아이보리,1기본', allProducts, '2209');
+  assert(familyPick?.barcode !== 'B-NOGI', 'H2: family must not be 노기모');
+  assert(
+    familyPick?.barcode === 'B-YUNG-VER' || familyPick?.barcode === 'B-YUNG-REAL',
+    'H3: family picks 융기모'
+  );
+}
+
 console.log('All option-matching rule scenarios passed (size gate + 2209/6808 defaults + colors).');
