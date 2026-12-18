@@ -4502,6 +4502,9 @@ export default function Home() {
   const [trackingSearchResult, setTrackingSearchResult] = useState<ReturnItem | null>(null);
   const [isTrackingNumberValid, setIsTrackingNumberValid] = useState<boolean | null>(null);
   const [errorBlink, setErrorBlink] = useState(false);
+  // 수거송장 입고 전용 로딩 — 전역 loading을 쓰지 않아 다른 버튼을 잠그지 않음
+  const [isReceivingByTracking, setIsReceivingByTracking] = useState(false);
+  const receivingByTrackingRef = useRef(false);
 
   // 레드(오류) 알림 시 메인 전체 배경 한 번 블링크 (1.5초 유지)
   useEffect(() => {
@@ -4515,6 +4518,10 @@ export default function Home() {
   // 수거송장번호 검색 이벤트 핸들러 개선 - Enter 키 입력 시 바로 입고 처리
   const handleTrackingKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
+      e.preventDefault();
+      if (receivingByTrackingRef.current) {
+        return;
+      }
       if (!trackingSearch.trim()) {
         setMessage('수거송장번호를 입력해주세요.');
         return;
@@ -4526,10 +4533,17 @@ export default function Home() {
   };
 
   // 수거송장번호로 상품 입고 처리 개선 - 동일 수거송장번호 일괄 처리 및 수거송장번호 업데이트
+  // 전역 loading 미사용: 저장 실패/예외가 나도 다른 UI가 먹통이 되지 않도록 finally로 전용 로딩만 해제
   const handleReceiveByTracking = () => {
     const searchTerm = trackingSearch.trim();
     if (!searchTerm) {
       setMessage('수거송장번호를 입력해주세요.');
+      return;
+    }
+
+    // 중복 입고 요청 방지 (입고 버튼만 잠금)
+    if (receivingByTrackingRef.current) {
+      setMessage('입고 처리 중입니다. 잠시만 기다려주세요.');
       return;
     }
     
@@ -4548,82 +4562,107 @@ export default function Home() {
     
     // 유효한 수거송장번호임을 표시
     setIsTrackingNumberValid(true);
-    
-    setLoading(true);
-    
-    // 날짜를 00시 기준으로 설정 (년, 월, 일만 유지하고 시간은 00:00:00으로 설정)
-    const today = new Date();
-    const midnightToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    midnightToday.setHours(0, 0, 0, 0); // 명시적으로 0시 0분 0초 0밀리초로 설정
-    
-    // 입고완료로 처리할 항목들 - 수거송장번호 업데이트 로직 추가
-    const completedItems = matchingItems.map(item => {
-      // 수거송장번호가 없고 반품송장번호만 있는 경우, 수거송장번호로 업데이트
-      if (!item.pickupTrackingNumber && item.returnTrackingNumber === searchTerm) {
+    receivingByTrackingRef.current = true;
+    setIsReceivingByTracking(true);
+
+    try {
+      // 날짜를 00시 기준으로 설정 (년, 월, 일만 유지하고 시간은 00:00:00으로 설정)
+      const today = new Date();
+      const midnightToday = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+      midnightToday.setHours(0, 0, 0, 0); // 명시적으로 0시 0분 0초 0밀리초로 설정
+      
+      // 입고완료로 처리할 항목들 - 수거송장번호 업데이트 로직 추가
+      const completedItems = matchingItems.map(item => {
+        // 수거송장번호가 없고 반품송장번호만 있는 경우, 수거송장번호로 업데이트
+        if (!item.pickupTrackingNumber && item.returnTrackingNumber === searchTerm) {
+          return {
+            ...item,
+            pickupTrackingNumber: searchTerm, // 반품송장번호를 수거송장번호로 업데이트
+            status: 'COMPLETED' as 'PENDING' | 'COMPLETED',
+            completedAt: midnightToday
+          };
+        }
+        
         return {
           ...item,
-          pickupTrackingNumber: searchTerm, // 반품송장번호를 수거송장번호로 업데이트
           status: 'COMPLETED' as 'PENDING' | 'COMPLETED',
           completedAt: midnightToday
         };
-      }
+      });
       
-      return {
-        ...item,
-        status: 'COMPLETED' as 'PENDING' | 'COMPLETED',
-        completedAt: midnightToday
-      };
-    });
-    
-    // 입고완료 목록에 추가
-    const updatedCompletedReturns = [
-      ...completedItems,
-      ...returnState.completedReturns
-    ];
-    
-    // 대기 목록에서 제거 - 수거송장번호와 반품송장번호 모두 확인
-    const updatedPendingReturns = returnState.pendingReturns.filter(item => 
-      !((item.pickupTrackingNumber && item.pickupTrackingNumber === searchTerm) ||
-        (item.returnTrackingNumber && item.returnTrackingNumber === searchTerm))
-    );
-    
-    // 상태 업데이트 - 단일 디스패치로 모든 업데이트 수행
-    dispatch({
-      type: 'SET_RETURNS',
-      payload: {
+      // 입고완료 목록에 추가
+      const updatedCompletedReturns = [
+        ...completedItems,
+        ...returnState.completedReturns
+      ];
+      
+      // 대기 목록에서 제거 - 수거송장번호와 반품송장번호 모두 확인
+      const updatedPendingReturns = returnState.pendingReturns.filter(item => 
+        !((item.pickupTrackingNumber && item.pickupTrackingNumber === searchTerm) ||
+          (item.returnTrackingNumber && item.returnTrackingNumber === searchTerm))
+      );
+
+      const nextReturnState = {
         ...returnState,
         pendingReturns: updatedPendingReturns,
         completedReturns: updatedCompletedReturns
+      };
+      
+      // 1) 화면 상태 먼저 반영 — 입고 결과는 저장 성공 여부와 분리
+      dispatch({
+        type: 'SET_RETURNS',
+        payload: nextReturnState
+      });
+
+      // 날짜 정보 업데이트 - 새 항목이 추가된 날짜를 현재 날짜로 설정
+      const newDateKey = midnightToday.toLocaleDateString('ko-KR');
+      const newAvailableDates = Array.from(new Set([...availableDates, newDateKey]))
+        .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
+      
+      if (newAvailableDates.length !== availableDates.length || !availableDates.includes(newDateKey)) {
+        setAvailableDates(newAvailableDates);
       }
-    });
-    
-    // 로컬 스토리지 업데이트 (분리 저장)
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('completedReturns', JSON.stringify(updatedCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
-    // 날짜 정보 업데이트 - 새 항목이 추가된 날짜를 현재 날짜로 설정
-    const newDateKey = midnightToday.toLocaleDateString('ko-KR');
-    const newAvailableDates = Array.from(new Set([...availableDates, newDateKey]))
-      .sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
-    
-    if (newAvailableDates.length !== availableDates.length || !availableDates.includes(newDateKey)) {
-      setAvailableDates(newAvailableDates);
-    }
-    
-    if (newDateKey !== currentDate) {
-      setCurrentDate(newDateKey);
-      const newDateIndex = newAvailableDates.indexOf(newDateKey);
-      if (newDateIndex >= 0) {
-        setCurrentDateIndex(newDateIndex);
-      } else {
-        setCurrentDateIndex(0);
+      
+      if (newDateKey !== currentDate) {
+        setCurrentDate(newDateKey);
+        const newDateIndex = newAvailableDates.indexOf(newDateKey);
+        if (newDateIndex >= 0) {
+          setCurrentDateIndex(newDateIndex);
+        } else {
+          setCurrentDateIndex(0);
+        }
       }
+
+      // 2) 입고 성공 UI를 먼저 표시한 뒤 저장 (저장 실패해도 UI는 복구)
+      setMessage(`'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다.`);
+      setTrackingSearch('');
+
+      // 3) 할당량 대응이 있는 저장 경로 사용 — raw setItem QuotaExceeded로 먹통 나지 않도록
+      try {
+        const saved = saveLocalData(nextReturnState);
+        if (!saved) {
+          setMessage(
+            `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다. 백업 후 저장소를 정리해주세요.)`
+          );
+        }
+      } catch (persistError) {
+        console.error('수거송장 입고 후 저장 실패:', persistError);
+        setMessage(
+          `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (화면 반영은 완료되었으나 저장에 실패했습니다: ${
+            persistError instanceof Error ? persistError.message : String(persistError)
+          })`
+        );
+      }
+    } catch (error) {
+      console.error('수거송장번호 입고 처리 오류:', error);
+      setIsTrackingNumberValid(false);
+      setMessage(
+        `입고 처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`
+      );
+    } finally {
+      receivingByTrackingRef.current = false;
+      setIsReceivingByTracking(false);
     }
-    
-    setMessage(`'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다.`);
-    setTrackingSearch(''); // 입력 필드 초기화
-    setLoading(false);
   };
 
   // 수거송장번호 입력 취소 핸들러
@@ -5226,15 +5265,23 @@ export default function Home() {
             value={trackingSearch}
             onChange={(e) => setTrackingSearch(e.target.value)}
             onKeyDown={handleTrackingKeyDown}
+            disabled={isReceivingByTracking}
           />
           <button
             className={`px-4 py-2 text-white rounded ${buttonColors.trackingButton}`}
             onClick={handleReceiveByTracking}
-            disabled={loading || !trackingSearch.trim()}
+            disabled={isReceivingByTracking || !trackingSearch.trim()}
           >
-            입고
+            {isReceivingByTracking ? '입고 중...' : '입고'}
           </button>
         </div>
+
+        {isReceivingByTracking && (
+          <div className="flex items-center mt-3 text-sm text-blue-700">
+            <div className="animate-spin rounded-full h-4 w-4 border-t-2 border-b-2 border-blue-500 mr-2"></div>
+            수거송장 입고 처리 중...
+          </div>
+        )}
         
         {/* 검색 결과 영역은 삭제하고 입고 처리 후 메시지로 대체 */}
       </div>
