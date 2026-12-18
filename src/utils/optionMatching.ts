@@ -39,14 +39,24 @@ const COLOR_KEYWORDS = [
 const LENGTH_KEYWORDS = ['기본', '숏', '롱', '미니', '맥시', '기장'];
 
 /**
- * 상품코드별 기본 버전 (반품 옵션에 버전이 없을 때만 적용)
- * - 2209: 융기모
+ * 상품코드별 기본 버전 (반품 옵션에 노기모/코듀가 없을 때 적용)
+ * - 2209: 니트지ver (= 셀메이트에서 버전 표기 없는 옵션: "블랙,3,기본")
  * - 6808: 양기모
  */
 export const DEFAULT_VERSION_BY_PRODUCT_CODE: Record<string, string> = {
-  '2209': '융기모',
+  '2209': '니트지',
   '6808': '양기모'
 };
+
+/** 2209에서 기본(니트지)로 취급하는 버전 — 노기모/코듀만 특수 버전 */
+export function is2209DefaultVersionToken(version: string): boolean {
+  const n = normalizeVersionToken(version).replace(/[\[\]]/g, '');
+  if (!n || n === '없음' || n === 'none') return true;
+  if (n === '니트지' || n.includes('니트지')) return true;
+  // 상품명 마케팅용 융기모 표기는 기본 라인과 동일 취급(옵션에 노기모/코듀 없을 때)
+  if (n === '융기모' || n.includes('융기모')) return true;
+  return false;
+}
 
 /** 문자 사이즈 정규화: xxl → 2xl */
 export function normalizeLetterSize(size: string | null | undefined): string | null {
@@ -237,26 +247,15 @@ export function pickBestWithFamilyFallback<T extends FamilyProductFields & { bar
     const familyHit = tryPick(family);
     if (familyHit) return familyHit;
 
-    // 사입명에 2209/융기모가 없어도 색·사이즈·기장(롱/숏/기본)이 같은 후보 검색
+    // 사입명 누락 시 색·사이즈·기장(롱/숏/기본)이 같은 후보 (노기모/코듀 옵션 제외)
     const shapePool = collectProductsMatchingOptionShape(allProducts, returnOption);
     const shapeDefault = filterCandidatesForDefaultVersion(returnOption, shapePool, {
       productCodeHint: familyCode,
       returnProductName: options?.returnProductName,
       returnPurchaseName: options?.returnPurchaseName
     });
-    const shapeHit = tryPick(shapeDefault.length > 0 ? shapeDefault : []);
+    const shapeHit = tryPick(shapeDefault);
     if (shapeHit) return shapeHit;
-
-    // 융기모 리스팅인데 기본버전 필터 후 후보가 없으면, 상품명에 융기모 있는 옵션형상 후보만 재시도
-    const returnBlob = `${options?.returnProductName || ''} ${options?.returnPurchaseName || ''}`;
-    if (familyCode === '2209' && /융기모/.test(returnBlob) && !/노기모/.test(returnBlob)) {
-      const yungimoNamed = shapePool.filter(
-        (p) => /융기모/.test(`${p.productName || ''} ${p.purchaseName || ''} ${p.optionName || ''}`) &&
-          !/노기모/.test(p.optionName || '')
-      );
-      const yungHit = tryPick(yungimoNamed);
-      if (yungHit) return yungHit;
-    }
   }
 
   return null;
@@ -289,10 +288,10 @@ export function resolveEffectiveVersions(
 }
 
 /**
- * 상품 옵션이 기본 버전 룰과 맞는지 (반품에 버전 없을 때)
- * - 2209 기본 융기모: 옵션에 융기모 명시, 또는 버전 미표기(겨울 메인 선판매), 또는 상품명에 융기모
- * - 노기모/코듀 등 다른 명시 버전이면 불가
- * - 6808 기본 양기모: 동일 규칙
+ * 상품 옵션이 기본 버전 룰과 맞는지
+ * - 2209: 옵션에 노기모/코듀가 없으면 기본(니트지). 셀메이트 표기 "블랙,3,기본" = 니트지ver
+ *   ※ 상품명 마케팅 문구의 노기모/융기모는 무시 — 옵션명만 본다
+ * - 6808: 양기모
  */
 function isPlaceholderVersion(version: string): boolean {
   const n = normalizeVersionToken(version).replace(/[\[\]]/g, '');
@@ -302,32 +301,31 @@ function isPlaceholderVersion(version: string): boolean {
 export function productSatisfiesDefaultVersion(
   productOption: string,
   productCode: string | null,
-  productName?: string | null
+  _productName?: string | null
 ): boolean {
   if (!productCode || !DEFAULT_VERSION_BY_PRODUCT_CODE[productCode]) return true;
+
+  // 2209: 옵션 문자열에 노기모/코듀만 없으면 기본(니트지) 라인
+  if (productCode === '2209') {
+    const opt = (productOption || '').toLowerCase();
+    if (/노기모/.test(opt)) return false;
+    if (/코듀/.test(opt)) return false;
+    return true;
+  }
+
   const defaultVer = DEFAULT_VERSION_BY_PRODUCT_CODE[productCode];
   const pVersions = parseOptionGroups(productOption).versions.map(normalizeVersionToken);
   const def = normalizeVersionToken(defaultVer);
 
-  // 상품에 버전이 명시돼 있으면 기본 버전과 호환돼야 함 (노기모·코듀 등은 탈락)
   if (pVersions.length > 0) {
-    // [없음]만 있으면 기본 버전으로 간주
     if (pVersions.every(isPlaceholderVersion)) return true;
     const meaningful = pVersions.filter((pv) => !isPlaceholderVersion(pv));
     if (meaningful.length === 0) return true;
-    // 노기모/코듀 등 명시적 비기본 버전이면 실패
-    if (meaningful.some((pv) => /노기모|코듀/.test(pv) && !(pv === def || pv.includes(def) || def.includes(pv)))) {
-      return false;
-    }
     return meaningful.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
   }
 
-  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
-  if (/노기모|코듀ver|코듀로이/.test(blob) && !blob.includes(def)) return false;
-  if (blob.includes(def)) return true;
-
-  // 버전 토큰이 전혀 없으면 기본 버전(겨울 메인)으로 간주
-  return true;
+  const lower = (productOption || '').toLowerCase().replace(/\s/g, '');
+  return lower.includes(def);
 }
 
 /**
@@ -463,9 +461,27 @@ export function optionMatchScoreByGroups(
       productOption
     );
 
-  // 반품 버전 유효값 (없으면 2209/6808 기본 버전 주입)
-  const effectiveReturnVersions =
-    r.versions.length > 0
+  // 2209: 니트지ver만 있거나 버전 없음 → 기본 라인(플레인 옵션). 노기모/코듀만 특수.
+  const returnAsksSpecial2209 =
+    code === '2209' && r.versions.some((v) => /노기모|코듀/i.test(v));
+  const returnUsesDefaultVersion =
+    !!code &&
+    !!DEFAULT_VERSION_BY_PRODUCT_CODE[code] &&
+    (r.versions.length === 0 ||
+      (code === '2209' && !returnAsksSpecial2209 && r.versions.every((v) => is2209DefaultVersionToken(v))));
+
+  // 반품 버전 유효값 (기본 버전이면 니트지/양기모 주입)
+  const effectiveReturnVersions = returnUsesDefaultVersion
+    ? resolveEffectiveVersions(
+        // 니트지ver 등은 기본으로 취급해 버전 비운 뒤 주입
+        returnAsksSpecial2209 ? returnOption : returnOption.replace(/니트지\s*ver\.?/gi, ''),
+        {
+          productCode: code || context?.productCode,
+          productName: context?.productName,
+          purchaseName: context?.purchaseName
+        }
+      )
+    : r.versions.length > 0
       ? r.versions
       : resolveEffectiveVersions(returnOption, {
           productCode: code || context?.productCode,
@@ -473,8 +489,8 @@ export function optionMatchScoreByGroups(
           purchaseName: context?.purchaseName
         });
 
-  // 기본 버전 룰이 적용된 경우, 상품이 그 기본 버전을 만족해야 함
-  const returnHadNoVersion = r.versions.length === 0;
+  // 기본 버전 룰: 노기모/코듀 상품 제외
+  const returnHadNoVersion = returnUsesDefaultVersion;
   if (returnHadNoVersion && code && DEFAULT_VERSION_BY_PRODUCT_CODE[code]) {
     if (!productSatisfiesDefaultVersion(productOption, code, context?.productName)) {
       return 0;
@@ -621,25 +637,39 @@ export function optionScoreByCommaParts(returnOption: string, productOption: str
   return Math.round((matched / maxLen) * 100);
 }
 
-/** 기본 버전 명시 여부 (동점 시 융기모/양기모 표기 상품 우선) */
+/** 기본 버전 적합도 (동점 시 플레인/니트지 옵션 우선, 노기모 제외) */
 function defaultVersionExplicitness(
   productOption: string,
-  productName: string | undefined,
+  _productName: string | undefined,
   code: string | null
 ): number {
   if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return 0;
+  if (code === '2209') {
+    const opt = productOption || '';
+    if (/노기모|코듀/i.test(opt)) return -1;
+    if (/니트지/i.test(opt)) return 2;
+    // 셀메이트 기본: 버전 없는 "블랙,3,기본"
+    if (parseOptionGroups(opt).versions.length === 0) return 2;
+    return 1;
+  }
   const def = normalizeVersionToken(DEFAULT_VERSION_BY_PRODUCT_CODE[code]);
   const versions = parseOptionGroups(productOption).versions.map(normalizeVersionToken);
   if (versions.some((v) => v === def || v.includes(def) || def.includes(v))) return 2;
-  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
-  if (blob.includes(def)) return 1;
-  return 0; // 버전 미표기 = 기본으로 통과했지만 명시보다 후순위
+  if ((productOption || '').toLowerCase().includes(def)) return 1;
+  return 0;
 }
 
 /**
  * 반품 옵션에 버전이 없을 때 2209/6808 기본 버전을 만족하는 후보만 남김.
  * (노기모/코듀 등을 includes 경로로 다시 고르지 못하게 사전 필터)
  */
+function returnAsksSpecialVersion(returnOption: string, code: string | null): boolean {
+  if (!code) return false;
+  const versions = parseOptionGroups(returnOption).versions;
+  if (code === '2209') return versions.some((v) => /노기모|코듀/i.test(v));
+  return false;
+}
+
 export function filterCandidatesForDefaultVersion<T extends {
   optionName?: string;
   productName?: string;
@@ -655,7 +685,6 @@ export function filterCandidatesForDefaultVersion<T extends {
   }
 ): T[] {
   if (!candidates.length) return candidates;
-  if (parseOptionGroups(returnOption).versions.length > 0) return candidates;
 
   const code =
     detectSpecialProductCode(
@@ -667,19 +696,20 @@ export function filterCandidatesForDefaultVersion<T extends {
     ) || null;
 
   if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return candidates;
+  // 노기모/코듀를 명시한 반품은 필터하지 않음
+  if (returnAsksSpecialVersion(returnOption, code)) return candidates;
 
   return candidates.filter((c) =>
     productSatisfiesDefaultVersion(c.optionName || '', code, c.productName)
   );
 }
 
-/** 현재 매칭 상품이 반품(버전 없음)의 기본 버전 룰을 깨는지 */
+/** 현재 매칭 상품이 반품 기본 버전 룰(니트지/플레인)을 깨는지 */
 export function isWrongDefaultVersionMatch(
   returnOption: string,
   productOption: string,
   context?: OptionMatchContext
 ): boolean {
-  if (parseOptionGroups(returnOption).versions.length > 0) return false;
   const code = detectSpecialProductCode(
     context?.productCode,
     context?.productName,
@@ -688,6 +718,7 @@ export function isWrongDefaultVersionMatch(
     productOption
   );
   if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return false;
+  if (returnAsksSpecialVersion(returnOption, code)) return false;
   return !productSatisfiesDefaultVersion(productOption, code, context?.productName);
 }
 
