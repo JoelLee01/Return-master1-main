@@ -452,7 +452,13 @@ export function optionScoreByCommaParts(returnOption: string, productOption: str
 /**
  * 후보 중 옵션 점수로 1건 선택. 임계값 미달이면 null (잘못된 첫 후보 폴백 금지)
  */
-export function pickBestOptionCandidate<T extends { optionName?: string; customProductCode?: string; productName?: string; purchaseName?: string }>(
+export function pickBestOptionCandidate<T extends {
+  optionName?: string;
+  customProductCode?: string;
+  productName?: string;
+  purchaseName?: string;
+  barcode?: string;
+}>(
   returnOption: string,
   candidates: T[],
   options?: {
