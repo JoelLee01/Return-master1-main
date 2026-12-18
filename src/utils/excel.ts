@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { ReturnItem, ProductInfo, SmartStoreProductInfo } from '@/types/returns';
-import { normalizeOptionForMatching, optionMatchScoreByGroups } from '@/utils/optionMatching';
+import { normalizeOptionForMatching, optionMatchScoreByGroups, pickBestOptionCandidate } from '@/utils/optionMatching';
 
 // 엑셀 파일 읽기 함수
 async function readExcelFile(file: File): Promise<any> {
@@ -1200,39 +1200,33 @@ export const matchProductData = (returnItem: ReturnItem, products: ProductInfo[]
     );
     
     if (exactNameMatches.length > 0) {
-      // 동일한 상품명이 여러 개 있는 경우, 옵션명으로 더 정확한 매칭 시도
-      let bestExactMatch = exactNameMatches[0]; // 기본값은 첫 번째 상품
-      
-      if (returnItem.optionName && returnItem.optionName.trim() !== '') {
-        const returnOption = normalizeOptionForMatching(returnItem.optionName).toLowerCase().trim();
-
-        const exactOptionMatch = exactNameMatches.find(product =>
-          product.optionName &&
-          normalizeOptionForMatching(product.optionName).toLowerCase().trim() === returnOption
-        );
-
-        if (exactOptionMatch) {
-          bestExactMatch = exactOptionMatch;
-          console.log(`✅ 상품명+옵션명 정확 매칭 성공: ${exactOptionMatch.productName} - ${exactOptionMatch.optionName}`);
-        } else {
-          const partialOptionMatch = exactNameMatches.find(product => {
-            if (!product.optionName) return false;
-            const pNorm = normalizeOptionForMatching(product.optionName).toLowerCase().trim();
-            if (pNorm.includes(returnOption) || returnOption.includes(pNorm)) return true;
-            return optionMatchScoreByGroups(returnItem.optionName, product.optionName) >= 75;
-          });
-
-          if (partialOptionMatch) {
-            bestExactMatch = partialOptionMatch;
-            console.log(`✅ 상품명+옵션명 부분/그룹 매칭 성공: ${partialOptionMatch.productName} - ${partialOptionMatch.optionName}`);
-          } else {
-            console.log(`⚠️ 동일 상품명 중 옵션 매칭 실패, 첫 번째 상품 사용: ${bestExactMatch.productName}`);
-          }
-        }
-      } else {
-        console.log(`✅ 상품명 정확 매칭 성공 (옵션 없음): ${bestExactMatch.productName}`);
+      const returnOpt = (returnItem.optionName || '').trim();
+      if (!returnOpt) {
+        const first = exactNameMatches[0];
+        console.log(`✅ 상품명 정확 매칭 성공 (옵션 없음): ${first.productName}`);
+        return {
+          ...returnItem,
+          barcode: first.barcode || '',
+          purchaseName: first.purchaseName || first.productName,
+          zigzagProductCode: first.zigzagProductCode || '',
+          customProductCode: first.customProductCode || first.zigzagProductCode || '',
+          matchSimilarity: 1,
+          matchType: '상품명 정확 매칭'
+        };
       }
 
+      const picked = pickBestOptionCandidate(returnOpt, exactNameMatches, {
+        minScore: 50,
+        productCodeHint: returnItem.customProductCode || returnItem.productName,
+        returnProductName: returnItem.productName,
+        returnPurchaseName: returnItem.purchaseName
+      });
+      if (!picked) {
+        console.log(`❌ 동일 상품명 후보 ${exactNameMatches.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
+        return returnItem;
+      }
+      const bestExactMatch = picked.candidate;
+      console.log(`✅ 상품명+옵션 그룹 매칭: ${bestExactMatch.productName} - ${bestExactMatch.optionName} (${picked.score})`);
       return {
         ...returnItem,
         barcode: bestExactMatch.barcode || '',
@@ -1253,39 +1247,33 @@ export const matchProductData = (returnItem: ReturnItem, products: ProductInfo[]
     );
     
     if (exactPurchaseNameMatches.length > 0) {
-      // 동일한 사입명이 여러 개 있는 경우, 옵션명으로 더 정확한 매칭 시도
-      let bestPurchaseMatch = exactPurchaseNameMatches[0]; // 기본값은 첫 번째 상품
-      
-      if (returnItem.optionName && returnItem.optionName.trim() !== '') {
-        const returnOption = normalizeOptionForMatching(returnItem.optionName).toLowerCase().trim();
-
-        const exactOptionMatch = exactPurchaseNameMatches.find(product =>
-          product.optionName &&
-          normalizeOptionForMatching(product.optionName).toLowerCase().trim() === returnOption
-        );
-
-        if (exactOptionMatch) {
-          bestPurchaseMatch = exactOptionMatch;
-          console.log(`✅ 사입명+옵션명 정확 매칭 성공: ${exactOptionMatch.purchaseName} - ${exactOptionMatch.optionName}`);
-        } else {
-          const partialOptionMatch = exactPurchaseNameMatches.find(product => {
-            if (!product.optionName) return false;
-            const pNorm = normalizeOptionForMatching(product.optionName).toLowerCase().trim();
-            if (pNorm.includes(returnOption) || returnOption.includes(pNorm)) return true;
-            return optionMatchScoreByGroups(returnItem.optionName, product.optionName) >= 75;
-          });
-
-          if (partialOptionMatch) {
-            bestPurchaseMatch = partialOptionMatch;
-            console.log(`✅ 사입명+옵션명 부분/그룹 매칭 성공: ${partialOptionMatch.purchaseName} - ${partialOptionMatch.optionName}`);
-          } else {
-            console.log(`⚠️ 동일 사입명 중 옵션 매칭 실패, 첫 번째 상품 사용: ${bestPurchaseMatch.purchaseName}`);
-          }
-        }
-      } else {
-        console.log(`✅ 사입명 정확 매칭 성공 (옵션 없음): ${bestPurchaseMatch.purchaseName}`);
+      const returnOpt = (returnItem.optionName || '').trim();
+      if (!returnOpt) {
+        const first = exactPurchaseNameMatches[0];
+        console.log(`✅ 사입명 정확 매칭 성공 (옵션 없음): ${first.purchaseName}`);
+        return {
+          ...returnItem,
+          barcode: first.barcode || '',
+          purchaseName: first.purchaseName || first.productName,
+          zigzagProductCode: first.zigzagProductCode || '',
+          customProductCode: first.customProductCode || first.zigzagProductCode || '',
+          matchSimilarity: 1,
+          matchType: '사입명 정확 매칭'
+        };
       }
 
+      const picked = pickBestOptionCandidate(returnOpt, exactPurchaseNameMatches, {
+        minScore: 50,
+        productCodeHint: returnItem.productName || returnItem.customProductCode,
+        returnProductName: returnItem.productName,
+        returnPurchaseName: returnItem.purchaseName
+      });
+      if (!picked) {
+        console.log(`❌ 동일 사입명 후보 ${exactPurchaseNameMatches.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
+        return returnItem;
+      }
+      const bestPurchaseMatch = picked.candidate;
+      console.log(`✅ 사입명+옵션 그룹 매칭: ${bestPurchaseMatch.purchaseName} - ${bestPurchaseMatch.optionName} (${picked.score})`);
       return {
         ...returnItem,
         barcode: bestPurchaseMatch.barcode || '',
@@ -1348,17 +1336,20 @@ export const matchProductData = (returnItem: ReturnItem, products: ProductInfo[]
         
         // 유사도가 임계값보다 높은 경우에만 고려 (임계값 상향 조정)
         if (similarity > 0.7) {
-          // 옵션명 매칭 점수 (정규화 + 그룹 매칭)
+          // 옵션명 매칭 점수 (그룹 매칭 — includes 폴백으로 노기모 오매칭 방지)
           let optionScore = 0;
           if (returnOption && product.optionName) {
             const productOption = normalizeOptionForMatching(product.optionName).toLowerCase().trim();
             if (productOption === returnOption) {
               optionScore = 1.0;
-            } else if (productOption.includes(returnOption) || returnOption.includes(productOption)) {
-              optionScore = 0.8;
             } else {
-              const g = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName);
+              const g = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName, {
+                productCode: product.customProductCode || returnItem.productName,
+                productName: product.productName,
+                purchaseName: product.purchaseName
+              });
               if (g >= 75) optionScore = 0.85;
+              else if (g >= 50) optionScore = g / 100;
             }
           }
 
@@ -1402,11 +1393,14 @@ export const matchProductData = (returnItem: ReturnItem, products: ProductInfo[]
             const productOption = normalizeOptionForMatching(product.optionName).toLowerCase().trim();
             if (productOption === returnOption) {
               optionScore = 1.0;
-            } else if (productOption.includes(returnOption) || returnOption.includes(productOption)) {
-              optionScore = 0.8;
             } else {
-              const g = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName);
+              const g = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName, {
+                productCode: product.customProductCode || returnItem.productName,
+                productName: product.productName,
+                purchaseName: product.purchaseName
+              });
               if (g >= 75) optionScore = 0.85;
+              else if (g >= 50) optionScore = g / 100;
             }
           }
 

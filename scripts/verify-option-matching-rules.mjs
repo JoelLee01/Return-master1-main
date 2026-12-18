@@ -1,9 +1,15 @@
 /**
  * 옵션 매칭 회귀: 사이즈 게이트 + 2209/6808 기본 버전 룰
- * (optionMatching.ts 로직을 테스트용으로 재구현해 의존성 없이 검증)
+ * (optionMatching.ts 핵심 로직을 테스트용으로 재구현)
  */
 
 const DEFAULT_VERSION_BY_PRODUCT_CODE = { '2209': '융기모', '6808': '양기모' };
+
+const COLOR_KEYWORDS = [
+  '크림아이보리', '차콜그레이', '네이비그린', '블루네이비', '아쿠아블루', '라이트민트', '다크그레이', '연그레이', '연핑크',
+  '아이보리', '브라운', '블랙', '베이지', '그레이', '핑크', '밤색', '오트밀', '차콜',
+  '네이비', '화이트', '레드', '블루', '그린', '옐로우', '퍼플', '오렌지', '카멜', '민트', '소라', '곤색'
+];
 
 function normalizeLetterSize(size) {
   if (!size) return null;
@@ -42,11 +48,6 @@ function normalizeVersionToken(version) {
   return (version || '').toLowerCase().replace(/\.+$/g, '').replace(/\s+/g, '').replace(/ver$/i, '').trim();
 }
 
-function hasVersionKeyword(option, keyword) {
-  return normalizeVersionToken(option).includes(normalizeVersionToken(keyword)) ||
-    (option || '').toLowerCase().includes(keyword.toLowerCase());
-}
-
 function detectCode(...hints) {
   const joined = hints.filter(Boolean).join(' ').toLowerCase();
   if (joined.includes('2209')) return '2209';
@@ -64,18 +65,51 @@ function parseVersions(option) {
   return versions;
 }
 
-function scoreOption(returnOption, productOption, productCodeHint) {
+function parseColors(option) {
+  const lower = (option || '').toLowerCase().replace(/\s/g, '');
+  const colors = [];
+  for (const color of COLOR_KEYWORDS) {
+    const cl = color.toLowerCase();
+    if (!lower.includes(cl)) continue;
+    if (colors.some((c) => c === cl || c.includes(cl))) continue;
+    colors.push(cl);
+  }
+  return colors;
+}
+
+function productSatisfiesDefaultVersion(productOption, productCode, productName) {
+  if (!productCode || !DEFAULT_VERSION_BY_PRODUCT_CODE[productCode]) return true;
+  const def = normalizeVersionToken(DEFAULT_VERSION_BY_PRODUCT_CODE[productCode]);
+  const pVersions = parseVersions(productOption).map(normalizeVersionToken);
+  if (pVersions.length > 0) {
+    return pVersions.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
+  }
+  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
+  if (blob.includes(def)) return true;
+  // 버전 미표기 = 기본(겨울 메인)
+  return true;
+}
+
+function defaultExplicitness(productOption, productName, code) {
+  if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return 0;
+  const def = normalizeVersionToken(DEFAULT_VERSION_BY_PRODUCT_CODE[code]);
+  const versions = parseVersions(productOption).map(normalizeVersionToken);
+  if (versions.some((v) => v === def || v.includes(def) || def.includes(v))) return 2;
+  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
+  if (blob.includes(def)) return 1;
+  return 0;
+}
+
+function scoreOption(returnOption, productOption, productCodeHint, productName) {
   if (letterSizesConflict(extractLetterSize(returnOption), extractLetterSize(productOption))) {
     return 0;
   }
-  const code = detectCode(productCodeHint, returnOption, productOption);
+  const code = detectCode(productCodeHint, productName, returnOption, productOption);
   const returnVersions = parseVersions(returnOption);
   const productVersions = parseVersions(productOption);
 
   if (returnVersions.length === 0 && code && DEFAULT_VERSION_BY_PRODUCT_CODE[code]) {
-    const def = DEFAULT_VERSION_BY_PRODUCT_CODE[code];
-    if (!hasVersionKeyword(productOption, def)) return 0;
-    return 80; // 기본 버전 만족 + 사이즈 통과 가정 (간단 시뮬)
+    if (!productSatisfiesDefaultVersion(productOption, code, productName)) return 0;
   }
 
   if (returnVersions.length > 0 && productVersions.length > 0) {
@@ -89,15 +123,23 @@ function scoreOption(returnOption, productOption, productCodeHint) {
     if (!ok) return 0;
   }
 
-  return 70;
+  const rColors = parseColors(returnOption);
+  const pColors = parseColors(productOption);
+  if (rColors.length && pColors.length) {
+    const pSet = new Set(pColors);
+    if (!rColors.some((c) => pSet.has(c))) return 0;
+  }
+
+  return 80;
 }
 
 function pickBest(returnOption, candidates, codeHint, minScore = 50) {
   const scored = candidates.map((c) => ({
     c,
-    score: scoreOption(returnOption, c.optionName, codeHint || c.code)
+    score: scoreOption(returnOption, c.optionName, codeHint || c.code, c.productName),
+    explicit: defaultExplicitness(c.optionName, c.productName, detectCode(codeHint, c.code, c.optionName, c.productName))
   }));
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.explicit - a.explicit));
   if (!scored[0] || scored[0].score < minScore) return null;
   return scored[0].c;
 }
@@ -123,16 +165,11 @@ function assert(cond, msg) {
 
 // --- B. 같은 사이즈 다른 바코드 금지(폴백 없음) ---
 {
-  const candidates = [
-    { barcode: 'WRONG', optionName: '블랙,M', code: '911' },
-    { barcode: 'RIGHT', optionName: '양기모ver.,블랙,XL', code: '911' }
-  ];
-  // XL 요청인데 M만 있으면 미매칭
   const picked = pickBest('양기모ver.,블랙,XL', [{ barcode: 'M-ONLY', optionName: '블랙,M', code: '911' }], '911');
   assert(picked === null, 'B1: no fallback to wrong size');
 }
 
-// --- C. 2209 기본 버전 = 융기모 ---
+// --- C. 2209 기본 버전 = 융기모 (명시) ---
 {
   const candidates = [
     { barcode: 'CORD', optionName: '2209 코듀ver,블랙,1,숏', code: '2209' },
@@ -142,6 +179,42 @@ function assert(cond, msg) {
   const picked = pickBest('베이지,2숏', candidates, '2209');
   assert(picked?.barcode === 'YUNG', 'C1: no-version 2209 → 융기모');
   assert(pickBest('코듀ver,블랙,1숏', candidates, '2209')?.barcode === 'CORD', 'C2: explicit 코듀');
+}
+
+// --- C2. 2209 겨울 메인: 옵션에 버전 표기 없음(상품명에만 융기모) vs 노기모ver ---
+{
+  const candidates = [
+    {
+      barcode: 'B-10207420067',
+      optionName: '2209 노기모ver,아이보리,1,기본',
+      code: '2209',
+      productName: '여름 노기모 팬츠'
+    },
+    {
+      barcode: 'B-YUNG-IVORY',
+      optionName: '아이보리,1,기본',
+      code: '2209',
+      productName: '빅사이즈 겨울 팬츠 융기모 팬츠'
+    },
+    {
+      barcode: 'B-YUNG-PLAIN',
+      optionName: '2209,아이보리,1,기본',
+      code: '2209',
+      productName: '후끈 융기모 밴딩'
+    }
+  ];
+  const picked = pickBest('아이보리,1기본', candidates, '2209');
+  assert(picked?.barcode !== 'B-10207420067', 'C2a: must not pick 노기모ver');
+  assert(
+    picked?.barcode === 'B-YUNG-IVORY' || picked?.barcode === 'B-YUNG-PLAIN',
+    'C2b: unlabeled/융기모 productName wins'
+  );
+
+  const gray = pickBest('그레이,2숏', [
+    { barcode: 'NOGI-G', optionName: '2209 노기모ver,그레이,2,숏', code: '2209', productName: '노기모' },
+    { barcode: 'YUNG-G', optionName: '그레이,2,숏', code: '2209', productName: '겨울 융기모 팬츠' }
+  ], '2209');
+  assert(gray?.barcode === 'YUNG-G', 'C2c: 그레이,2숏 → 융기모(미표기) not 노기모');
 }
 
 // --- D. 6808 기본 버전 = 양기모 ---
@@ -166,4 +239,16 @@ function assert(cond, msg) {
   assert(picked?.barcode === 'B-10246820050', 'E1: 김영경 XL → XL barcode');
 }
 
-console.log('All option-matching rule scenarios passed (size gate + 2209/6808 defaults).');
+// --- F. 블루네이비 ≠ 네이비그린 ---
+{
+  assert(parseColors('블루네이비').includes('블루네이비'), 'F1: parse 블루네이비');
+  assert(!parseColors('블루네이비').includes('네이비'), 'F2: 블루네이비 must not also be 네이비 alone');
+  assert(parseColors('네이비그린').includes('네이비그린'), 'F3: parse 네이비그린');
+  const picked = pickBest('블루네이비', [
+    { barcode: 'WRONG', optionName: '8116 네이비그린', code: '8116', productName: '8116' },
+    { barcode: 'RIGHT', optionName: '8116 블루네이비', code: '8116', productName: '8116' }
+  ], '8116');
+  assert(picked?.barcode === 'RIGHT', 'F4: 블루네이비 → 블루네이비 barcode');
+}
+
+console.log('All option-matching rule scenarios passed (size gate + 2209/6808 defaults + colors).');

@@ -28,11 +28,12 @@ const VERSION_KEYWORDS = [
   '양기모', '융기모', '노기모', '양기모ver', '융기모ver', '노기모ver'
 ];
 
+/** 긴 색상명을 앞에 두어 '블루네이비'가 '네이비'로 잘못 잘리지 않게 함 */
 const COLOR_KEYWORDS = [
-  '크림아이보리', '아이보리', '브라운', '블랙', '베이지', '그레이', '핑크', '밤색', '오트밀', '차콜',
+  '크림아이보리', '차콜그레이', '네이비그린', '블루네이비', '아쿠아블루', '라이트민트', '다크그레이', '연그레이', '연핑크',
+  '아이보리', '브라운', '블랙', '베이지', '그레이', '핑크', '밤색', '오트밀', '차콜',
   '네이비', '화이트', '레드', '블루', '그린', '옐로우', '퍼플', '오렌지', '카멜', '민트', '소라', '곤색',
-  '연두', '다크그레이', '연핑크', '회색', '검정', '아쿠아블루', '메란지', '멜란지', '라이트민트', '연겨자', '샌드', '타우프', '로즈', '라벤더', '코랄', '터콰이즈', '버건디', '마린', '올리브', '인디고', '골드', '실버',
-  '차콜그레이', '연그레이', '네이비그린'
+  '연두', '회색', '검정', '메란지', '멜란지', '연겨자', '샌드', '타우프', '로즈', '라벤더', '코랄', '터콰이즈', '버건디', '마린', '올리브', '인디고', '골드', '실버'
 ];
 
 const LENGTH_KEYWORDS = ['기본', '숏', '롱', '미니', '맥시', '기장'];
@@ -157,26 +158,30 @@ export function resolveEffectiveVersions(
 
 /**
  * 상품 옵션이 기본 버전 룰과 맞는지 (반품에 버전 없을 때)
- * - 2209 기본 융기모: 상품 옵션에 융기모 포함, 다른 명시적 버전(코듀 등)만 있으면 불가
- * - 6808 기본 양기모: 상품 옵션에 양기모 포함(또는 버전 토큰이 양기모만)
+ * - 2209 기본 융기모: 옵션에 융기모 명시, 또는 버전 미표기(겨울 메인 선판매), 또는 상품명에 융기모
+ * - 노기모/코듀 등 다른 명시 버전이면 불가
+ * - 6808 기본 양기모: 동일 규칙
  */
 export function productSatisfiesDefaultVersion(
   productOption: string,
-  productCode: string | null
+  productCode: string | null,
+  productName?: string | null
 ): boolean {
   if (!productCode || !DEFAULT_VERSION_BY_PRODUCT_CODE[productCode]) return true;
   const defaultVer = DEFAULT_VERSION_BY_PRODUCT_CODE[productCode];
   const pVersions = parseOptionGroups(productOption).versions.map(normalizeVersionToken);
   const def = normalizeVersionToken(defaultVer);
 
-  // 상품에 버전이 명시돼 있으면 기본 버전과 호환돼야 함
+  // 상품에 버전이 명시돼 있으면 기본 버전과 호환돼야 함 (노기모·코듀 등은 탈락)
   if (pVersions.length > 0) {
     return pVersions.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
   }
 
-  // 버전 토큰이 파싱되지 않아도 문자열에 기본 버전 키워드가 있으면 통과
-  const lower = (productOption || '').toLowerCase().replace(/\s/g, '');
-  return lower.includes(def);
+  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
+  if (blob.includes(def)) return true;
+
+  // 버전 토큰이 전혀 없으면 기본 버전(겨울 메인)으로 간주
+  return true;
 }
 
 /**
@@ -235,8 +240,8 @@ export function parseOptionGroups(option: string): OptionGroups {
       continue;
     }
 
-    // 색상
-    const colorFound = COLOR_KEYWORDS.find(c => p.includes(c.toLowerCase()) || p === c.toLowerCase());
+    // 색상 (긴 키워드 우선 — COLOR_KEYWORDS 앞쪽)
+    const colorFound = COLOR_KEYWORDS.find(c => p === c.toLowerCase() || p.includes(c.toLowerCase()));
     if (colorFound) {
       if (!result.colors.some(c => c.toLowerCase() === colorFound.toLowerCase())) result.colors.push(colorFound);
       continue;
@@ -250,9 +255,14 @@ export function parseOptionGroups(option: string): OptionGroups {
 
   // 전체 문자열에서 색상/버전 추가 검사 (연결된 경우 예: 코듀ver블랙)
   for (const color of COLOR_KEYWORDS) {
-    if (lower.includes(color.toLowerCase()) && !result.colors.some(c => c.toLowerCase() === color.toLowerCase())) {
-      result.colors.push(color);
-    }
+    const cl = color.toLowerCase();
+    if (!lower.includes(cl)) continue;
+    // 이미 더 긴 색상이 포함하면 짧은 색상(네이비 ⊂ 네이비그린) 추가 안 함
+    if (result.colors.some(c => {
+      const existing = c.toLowerCase();
+      return existing === cl || existing.includes(cl);
+    })) continue;
+    result.colors.push(color);
   }
   for (const ver of VERSION_KEYWORDS) {
     if (lower.includes(ver.toLowerCase()) && !result.versions.some(v => v.toLowerCase() === ver.toLowerCase())) {
@@ -320,7 +330,7 @@ export function optionMatchScoreByGroups(
   // 기본 버전 룰이 적용된 경우, 상품이 그 기본 버전을 만족해야 함
   const returnHadNoVersion = r.versions.length === 0;
   if (returnHadNoVersion && code && DEFAULT_VERSION_BY_PRODUCT_CODE[code]) {
-    if (!productSatisfiesDefaultVersion(productOption, code)) {
+    if (!productSatisfiesDefaultVersion(productOption, code, context?.productName)) {
       return 0;
     }
   } else if (effectiveReturnVersions.length > 0) {
@@ -356,7 +366,7 @@ export function optionMatchScoreByGroups(
     totalGroups++;
     if (versionsCompatible(rVersionsForScore, p.versions.length > 0 ? p.versions : rVersionsForScore)) {
       // 상품에 버전 파싱이 없어도 기본 버전 만족 시 통과
-      if (p.versions.length > 0 || (code && productSatisfiesDefaultVersion(productOption, code))) {
+      if (p.versions.length > 0 || (code && productSatisfiesDefaultVersion(productOption, code, context?.productName))) {
         matchedGroups++;
       } else if (rVersionsForScore.length === 0) {
         matchedGroups++;
@@ -365,16 +375,20 @@ export function optionMatchScoreByGroups(
       returnHadNoVersion &&
       code &&
       DEFAULT_VERSION_BY_PRODUCT_CODE[code] &&
-      productSatisfiesDefaultVersion(productOption, code)
+      productSatisfiesDefaultVersion(productOption, code, context?.productName)
     ) {
       matchedGroups++;
     }
   }
 
+  // 색상: 부분일치(네이비⊂네이비그린) 금지 — 정규화된 토큰 일치만
+
   if (r.colors.length > 0 || p.colors.length > 0) {
     totalGroups++;
     const pColorSet = new Set(p.colors.map(c => c.toLowerCase()));
-    const colorMatch = r.colors.length === 0 || r.colors.some(rc => pColorSet.has(rc.toLowerCase()));
+    const colorMatch =
+      r.colors.length === 0 ||
+      r.colors.some(rc => pColorSet.has(rc.toLowerCase()));
     if (colorMatch) matchedGroups++;
   }
 
@@ -449,9 +463,21 @@ export function optionScoreByCommaParts(returnOption: string, productOption: str
   return Math.round((matched / maxLen) * 100);
 }
 
-/**
- * 후보 중 옵션 점수로 1건 선택. 임계값 미달이면 null (잘못된 첫 후보 폴백 금지)
- */
+/** 기본 버전 명시 여부 (동점 시 융기모/양기모 표기 상품 우선) */
+function defaultVersionExplicitness(
+  productOption: string,
+  productName: string | undefined,
+  code: string | null
+): number {
+  if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return 0;
+  const def = normalizeVersionToken(DEFAULT_VERSION_BY_PRODUCT_CODE[code]);
+  const versions = parseOptionGroups(productOption).versions.map(normalizeVersionToken);
+  if (versions.some((v) => v === def || v.includes(def) || def.includes(v))) return 2;
+  const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
+  if (blob.includes(def)) return 1;
+  return 0; // 버전 미표기 = 기본으로 통과했지만 명시보다 후순위
+}
+
 export function pickBestOptionCandidate<T extends {
   optionName?: string;
   customProductCode?: string;
@@ -464,23 +490,41 @@ export function pickBestOptionCandidate<T extends {
   options?: {
     minScore?: number;
     productCodeHint?: string;
+    /** 반품 상품명/사입명 — 2209 등 코드 감지용 */
+    returnProductName?: string;
+    returnPurchaseName?: string;
   }
 ): { candidate: T; score: number } | null {
   if (!candidates.length) return null;
   const minScore = options?.minScore ?? 50;
   const scored = candidates.map((candidate) => {
     const opt = (candidate.optionName || '').trim();
+    const codeHint =
+      detectSpecialProductCode(
+        options?.productCodeHint,
+        options?.returnProductName,
+        options?.returnPurchaseName,
+        candidate.customProductCode,
+        candidate.productName,
+        candidate.purchaseName,
+        returnOption,
+        opt
+      ) || options?.productCodeHint || candidate.customProductCode;
     const score = returnOption
       ? optionMatchScoreByGroups(returnOption, opt, {
-          productCode: options?.productCodeHint || candidate.customProductCode,
+          productCode: codeHint,
           productName: candidate.productName,
           purchaseName: candidate.purchaseName
         })
       : 0;
-    return { candidate, score };
+    const explicit = defaultVersionExplicitness(opt, candidate.productName, detectSpecialProductCode(codeHint, opt, candidate.productName, candidate.purchaseName));
+    return { candidate, score, explicit };
   });
-  scored.sort((a, b) => b.score - a.score);
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return b.explicit - a.explicit;
+  });
   const best = scored[0];
   if (!best || best.score < minScore) return null;
-  return best;
+  return { candidate: best.candidate, score: best.score };
 }
