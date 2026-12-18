@@ -166,9 +166,36 @@ export function collectSpecialFamilyProducts<T extends FamilyProductFields>(
   });
 }
 
+/** 반품 옵션과 색·사이즈·기장이 맞는 셀메이트 후보 (사입명 누락 대비) */
+export function collectProductsMatchingOptionShape<T extends FamilyProductFields>(
+  products: T[],
+  returnOption: string
+): T[] {
+  const r = parseOptionGroups(returnOption);
+  if (r.colors.length === 0 && r.sizes.length === 0) return [];
+
+  return products.filter((p) => {
+    const opt = (p.optionName || '').trim();
+    if (!opt) return false;
+    const pg = parseOptionGroups(opt);
+    if (r.colors.length > 0) {
+      if (!pg.colors.length) return false;
+      if (!r.colors.some((c) => pg.colors.some((pc) => pc.toLowerCase() === c.toLowerCase()))) return false;
+    }
+    if (r.sizes.length > 0) {
+      if (!pg.sizes.length) return false;
+      if (!r.sizes.some((s) => pg.sizes.includes(s))) return false;
+    }
+    if (r.lengths.length > 0 && pg.lengths.length > 0) {
+      if (!r.lengths.some((l) => pg.lengths.some((pl) => pl.toLowerCase() === l.toLowerCase()))) return false;
+    }
+    return true;
+  });
+}
+
 /**
- * 좁은 후보에서 실패하면 2209/6808 패밀리 풀로 재시도.
- * (노기모 리스팅 코드만 있을 때 융기모 사입 바코드를 찾기 위함)
+ * 좁은 후보에서 실패하면 2209/6808 패밀리 풀 → 옵션형상 풀로 재시도.
+ * (노기모 리스팅 코드만 있을 때 융기모/롱 사입 바코드를 찾기 위함)
  */
 export function pickBestWithFamilyFallback<T extends FamilyProductFields & { barcode?: string }>(
   returnOption: string,
@@ -181,18 +208,6 @@ export function pickBestWithFamilyFallback<T extends FamilyProductFields & { bar
     returnPurchaseName?: string;
   }
 ): { candidate: T; score: number } | null {
-  const hintOpts = {
-    minScore: options?.minScore ?? 50,
-    productCodeHint: options?.productCodeHint,
-    returnProductName: options?.returnProductName,
-    returnPurchaseName: options?.returnPurchaseName
-  };
-
-  const first = returnOption
-    ? pickBestOptionCandidate(returnOption, narrowCandidates, hintOpts)
-    : null;
-  if (first) return first;
-
   const familyCode =
     detectSpecialProductCode(
       options?.productCodeHint,
@@ -202,16 +217,49 @@ export function pickBestWithFamilyFallback<T extends FamilyProductFields & { bar
       ...narrowCandidates.flatMap((c) => [c.purchaseName, c.productName, c.optionName, c.customProductCode])
     ) || null;
 
-  if (familyCode !== '2209' && familyCode !== '6808') return null;
-
-  const family = collectSpecialFamilyProducts(allProducts, familyCode);
-  if (!family.length) return null;
-
-  return pickBestOptionCandidate(returnOption, family, {
-    ...hintOpts,
+  const hintOpts = {
     minScore: options?.minScore ?? 50,
-    productCodeHint: familyCode
-  });
+    productCodeHint: familyCode || options?.productCodeHint,
+    returnProductName: options?.returnProductName,
+    returnPurchaseName: options?.returnPurchaseName
+  };
+
+  const tryPick = (pool: T[]) =>
+    returnOption && pool.length
+      ? pickBestOptionCandidate(returnOption, pool, hintOpts)
+      : null;
+
+  const first = tryPick(narrowCandidates);
+  if (first) return first;
+
+  if (familyCode === '2209' || familyCode === '6808') {
+    const family = collectSpecialFamilyProducts(allProducts, familyCode);
+    const familyHit = tryPick(family);
+    if (familyHit) return familyHit;
+
+    // 사입명에 2209/융기모가 없어도 색·사이즈·기장(롱/숏/기본)이 같은 후보 검색
+    const shapePool = collectProductsMatchingOptionShape(allProducts, returnOption);
+    const shapeDefault = filterCandidatesForDefaultVersion(returnOption, shapePool, {
+      productCodeHint: familyCode,
+      returnProductName: options?.returnProductName,
+      returnPurchaseName: options?.returnPurchaseName
+    });
+    const shapeHit = tryPick(shapeDefault.length > 0 ? shapeDefault : []);
+    if (shapeHit) return shapeHit;
+
+    // 융기모 리스팅인데 기본버전 필터 후 후보가 없으면, 상품명에 융기모 있는 옵션형상 후보만 재시도
+    const returnBlob = `${options?.returnProductName || ''} ${options?.returnPurchaseName || ''}`;
+    if (familyCode === '2209' && /융기모/.test(returnBlob) && !/노기모/.test(returnBlob)) {
+      const yungimoNamed = shapePool.filter(
+        (p) => /융기모/.test(`${p.productName || ''} ${p.purchaseName || ''} ${p.optionName || ''}`) &&
+          !/노기모/.test(p.optionName || '')
+      );
+      const yungHit = tryPick(yungimoNamed);
+      if (yungHit) return yungHit;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -246,6 +294,11 @@ export function resolveEffectiveVersions(
  * - 노기모/코듀 등 다른 명시 버전이면 불가
  * - 6808 기본 양기모: 동일 규칙
  */
+function isPlaceholderVersion(version: string): boolean {
+  const n = normalizeVersionToken(version).replace(/[\[\]]/g, '');
+  return !n || n === '없음' || n === 'none';
+}
+
 export function productSatisfiesDefaultVersion(
   productOption: string,
   productCode: string | null,
@@ -258,10 +311,19 @@ export function productSatisfiesDefaultVersion(
 
   // 상품에 버전이 명시돼 있으면 기본 버전과 호환돼야 함 (노기모·코듀 등은 탈락)
   if (pVersions.length > 0) {
-    return pVersions.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
+    // [없음]만 있으면 기본 버전으로 간주
+    if (pVersions.every(isPlaceholderVersion)) return true;
+    const meaningful = pVersions.filter((pv) => !isPlaceholderVersion(pv));
+    if (meaningful.length === 0) return true;
+    // 노기모/코듀 등 명시적 비기본 버전이면 실패
+    if (meaningful.some((pv) => /노기모|코듀/.test(pv) && !(pv === def || pv.includes(def) || def.includes(pv)))) {
+      return false;
+    }
+    return meaningful.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
   }
 
   const blob = `${productOption || ''} ${productName || ''}`.toLowerCase().replace(/\s/g, '');
+  if (/노기모|코듀ver|코듀로이/.test(blob) && !blob.includes(def)) return false;
   if (blob.includes(def)) return true;
 
   // 버전 토큰이 전혀 없으면 기본 버전(겨울 메인)으로 간주
@@ -465,7 +527,19 @@ export function optionMatchScoreByGroups(
     }
   }
 
-  // 색상: 부분일치(네이비⊂네이비그린) 금지 — 정규화된 토큰 일치만
+  // 색상/숫자사이즈/기장: 둘 다 있는데 불일치면 즉시 0 (그레이→블랙 오매칭 방지)
+  if (r.colors.length > 0 && p.colors.length > 0) {
+    const pColorSet = new Set(p.colors.map(c => c.toLowerCase()));
+    if (!r.colors.some(rc => pColorSet.has(rc.toLowerCase()))) return 0;
+  }
+  if (r.sizes.length > 0 && p.sizes.length > 0) {
+    const pSizeSet = new Set(p.sizes.map(s => s.toLowerCase()));
+    if (!r.sizes.some(rs => pSizeSet.has(rs.toLowerCase()))) return 0;
+  }
+  if (r.lengths.length > 0 && p.lengths.length > 0) {
+    const pLenSet = new Set(p.lengths.map(l => l.toLowerCase()));
+    if (!r.lengths.some(rl => pLenSet.has(rl.toLowerCase()))) return 0;
+  }
 
   if (r.colors.length > 0 || p.colors.length > 0) {
     totalGroups++;
