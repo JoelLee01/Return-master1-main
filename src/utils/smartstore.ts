@@ -229,7 +229,9 @@ export function matchProductWithSmartStoreCode(
   if (!finalMatch) {
     const picked = pickBestOptionCandidate(returnItem.optionName || '', cellmateMatches, {
       minScore: 50,
-      productCodeHint: smartStoreMatch.productCode
+      productCodeHint: smartStoreMatch.productCode,
+      returnProductName: returnItem.productName,
+      returnPurchaseName: returnItem.purchaseName
     });
     if (picked) {
       finalMatch = picked.candidate;
@@ -369,7 +371,11 @@ export function doubleCheckBarcodeWithOption(
   }
 
   const groupScore = optionMatchScoreByGroups(returnOptionName, productOptionName, {
-    productCode: matchedProduct.customProductCode || matchedProduct.zigzagProductCode || returnItem.customProductCode,
+    productCode:
+      matchedProduct.customProductCode ||
+      matchedProduct.zigzagProductCode ||
+      returnItem.customProductCode ||
+      returnItem.productName,
     productName: matchedProduct.productName || returnItem.productName,
     purchaseName: matchedProduct.purchaseName || returnItem.purchaseName
   });
@@ -485,7 +491,11 @@ export function doubleCheckBarcodeWithOption(
     const productOption = (product.optionName || '').trim();
     const normalizedProductOption = normalizeOptionForMatching(productOption).toLowerCase().replace(/\s+/g, '');
     const groupScore = optionMatchScoreByGroups(returnOptionName, productOption, {
-      productCode: product.customProductCode || product.zigzagProductCode || returnItem.customProductCode,
+      productCode:
+        product.customProductCode ||
+        product.zigzagProductCode ||
+        returnItem.customProductCode ||
+        returnItem.productName,
       productName: product.productName,
       purchaseName: product.purchaseName
     });

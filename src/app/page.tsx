@@ -2473,7 +2473,9 @@ export default function Home() {
             ? { candidate: customCodeCandidates[0], score: 50 }
             : pickBestOptionCandidate(returnOpt, customCodeCandidates, {
                 minScore: returnOpt ? 50 : 0,
-                productCodeHint: returnCode
+                productCodeHint: returnCode,
+                returnProductName: returnItem.productName,
+                returnPurchaseName: returnItem.purchaseName
               });
 
         if (!picked) {
@@ -2514,7 +2516,9 @@ export default function Home() {
         const returnOpt = returnItem.optionName?.trim() || '';
         const picked = pickBestOptionCandidate(returnOpt, codeCandidates, {
           minScore: returnOpt ? 50 : 0,
-          productCodeHint: nameForCodeMatch
+          productCodeHint: nameForCodeMatch,
+          returnProductName: returnItem.productName,
+          returnPurchaseName: returnItem.purchaseName
         });
         if (!picked) {
           console.log(`❌ 상품코드(이름) 후보 ${codeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
@@ -3504,30 +3508,44 @@ export default function Home() {
           ? doubleCheckBarcodeWithOption(matched, storedProducts)
           : matched;
       });
-      // 6808 전용: 옵션 점수(기본 버전=양기모 + 사이즈 게이트)로 재선택. 첫 M 강제 금지.
-      const has6808 = (s: string) => (s || '').trim().includes('6808');
-      const products6808List = storedProducts.filter(p =>
-        (p.optionName || '').trim() && (has6808(p.purchaseName || '') || has6808(p.productName || ''))
-      );
-      const barcodes6808 = new Set(products6808List.map(p => p.barcode));
-      matchedReturns = matchedReturns.map(item => {
-        if (!has6808(item.productName || '') && !has6808(item.customProductCode || '')) return item;
-        if (!item.barcode || item.barcode === '-' || !barcodes6808.has(item.barcode)) return item;
-        const returnOpt = (item.optionName || '').trim();
-        if (!returnOpt) return item;
-        const picked = pickBestOptionCandidate(returnOpt, products6808List, {
-          minScore: 50,
-          productCodeHint: '6808'
+      // 6808/2209: 기본 버전 룰로 재선택 (버전 없으면 양기모/융기모)
+      const rematchByDefaultVersion = (code: '6808' | '2209') => {
+        const hasCode = (s: string) => (s || '').trim().includes(code);
+        const productsForCode = storedProducts.filter(p =>
+          (p.optionName || '').trim() &&
+          (hasCode(p.purchaseName || '') || hasCode(p.productName || '') || hasCode(p.optionName || '') ||
+            (p.customProductCode || '').trim() === code || (p.zigzagProductCode || '').trim() === code)
+        );
+        const barcodes = new Set(productsForCode.map(p => p.barcode));
+        matchedReturns = matchedReturns.map(item => {
+          const itemIsCode =
+            hasCode(item.productName || '') ||
+            hasCode(item.purchaseName || '') ||
+            hasCode(item.customProductCode || '') ||
+            (item.customProductCode || '').trim() === code;
+          if (!itemIsCode) return item;
+          if (!item.barcode || item.barcode === '-' || !barcodes.has(item.barcode)) return item;
+          const returnOpt = (item.optionName || '').trim();
+          if (!returnOpt) return item;
+          const picked = pickBestOptionCandidate(returnOpt, productsForCode, {
+            minScore: 50,
+            productCodeHint: code,
+            returnProductName: item.productName,
+            returnPurchaseName: item.purchaseName
+          });
+          if (picked && picked.candidate.barcode !== item.barcode) {
+            return {
+              ...item,
+              barcode: picked.candidate.barcode,
+              purchaseName: picked.candidate.purchaseName || picked.candidate.productName,
+              matchedProductOption: picked.candidate.optionName
+            };
+          }
+          return item;
         });
-        if (picked && picked.candidate.barcode !== item.barcode) {
-          return {
-            ...item,
-            barcode: picked.candidate.barcode,
-            purchaseName: picked.candidate.purchaseName || picked.candidate.productName
-          };
-        }
-        return item;
-      });
+      };
+      rematchByDefaultVersion('6808');
+      rematchByDefaultVersion('2209');
       
       const matchedCount = matchedReturns.filter(item => item.barcode && item.barcode !== '-').length - 
                           finalPendingReturns.filter(item => item.barcode && item.barcode !== '-').length;
