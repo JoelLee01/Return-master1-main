@@ -118,16 +118,100 @@ export function versionsCompatible(returnVersions: string[], productVersions: st
 
 /**
  * 상품코드/상품명/사입명/옵션에서 2209·6808 계열 코드 추출
+ * - 숫자 코드 2209/6808
+ * - 지그재그 상품명만 오는 경우: "융기모 팬츠…", "[노기모ver추가]…" → 2209
  */
 export function detectSpecialProductCode(...hints: Array<string | undefined | null>): string | null {
   const joined = hints.filter(Boolean).join(' ').toLowerCase();
   if (!joined) return null;
-  if (/(^|[^0-9])2209([^0-9]|$)/.test(joined) || joined.includes('2209')) {
-    // 더 구체적으로: 2209가 독립 코드로 등장
-    if (/\b2209\b/.test(joined) || joined.includes('2209')) return '2209';
-  }
+  if (joined.includes('2209')) return '2209';
   if (joined.includes('6808')) return '6808';
+  // 코드 없이 상품명만 있는 2209 계열 (겨울 융기모 / 여름 노기모 리스팅)
+  if (/노기모/.test(joined)) return '2209';
+  if (/융기모/.test(joined) && /팬츠|와이드|조거|밴딩|키작녀/.test(joined)) return '2209';
   return null;
+}
+
+type FamilyProductFields = {
+  optionName?: string;
+  productName?: string;
+  purchaseName?: string;
+  customProductCode?: string;
+  zigzagProductCode?: string;
+  barcode?: string;
+};
+
+/** 2209/6808 셀메이트 후보 전체 (마켓 리스팅 코드로 잘린 풀 복구용) */
+export function collectSpecialFamilyProducts<T extends FamilyProductFields>(
+  products: T[],
+  code: '2209' | '6808'
+): T[] {
+  return products.filter((p) => {
+    if (!(p.optionName || '').trim()) return false;
+    const blob = [
+      p.purchaseName,
+      p.productName,
+      p.optionName,
+      p.customProductCode,
+      p.zigzagProductCode
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (code === '6808') return blob.includes('6808');
+    // 2209: 사입명/코드/옵션 버전 키워드
+    if (blob.includes('2209')) return true;
+    if (/융기모|노기모|코듀/.test(p.optionName || '')) return true;
+    if (/융기모|노기모/.test(blob) && /팬츠|와이드|조거|밴딩|키작녀/.test(blob)) return true;
+    return false;
+  });
+}
+
+/**
+ * 좁은 후보에서 실패하면 2209/6808 패밀리 풀로 재시도.
+ * (노기모 리스팅 코드만 있을 때 융기모 사입 바코드를 찾기 위함)
+ */
+export function pickBestWithFamilyFallback<T extends FamilyProductFields & { barcode?: string }>(
+  returnOption: string,
+  narrowCandidates: T[],
+  allProducts: T[],
+  options?: {
+    minScore?: number;
+    productCodeHint?: string;
+    returnProductName?: string;
+    returnPurchaseName?: string;
+  }
+): { candidate: T; score: number } | null {
+  const hintOpts = {
+    minScore: options?.minScore ?? 50,
+    productCodeHint: options?.productCodeHint,
+    returnProductName: options?.returnProductName,
+    returnPurchaseName: options?.returnPurchaseName
+  };
+
+  const first = returnOption
+    ? pickBestOptionCandidate(returnOption, narrowCandidates, hintOpts)
+    : null;
+  if (first) return first;
+
+  const familyCode =
+    detectSpecialProductCode(
+      options?.productCodeHint,
+      options?.returnProductName,
+      options?.returnPurchaseName,
+      returnOption,
+      ...narrowCandidates.flatMap((c) => [c.purchaseName, c.productName, c.optionName, c.customProductCode])
+    ) || null;
+
+  if (familyCode !== '2209' && familyCode !== '6808') return null;
+
+  const family = collectSpecialFamilyProducts(allProducts, familyCode);
+  if (!family.length) return null;
+
+  return pickBestOptionCandidate(returnOption, family, {
+    ...hintOpts,
+    minScore: options?.minScore ?? 50,
+    productCodeHint: familyCode
+  });
 }
 
 /**
