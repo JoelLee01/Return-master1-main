@@ -328,4 +328,21 @@ function assert(cond, msg) {
   );
 }
 
+// --- I. 롱 기장 + 색상 하드 게이트 ---
+{
+  assert(scoreOption('블랙,1롱', '블랙,1,롱', '2209') >= 50, 'I1: 1롱 matches 1,롱');
+  assert(scoreOption('블랙,2롱', '블랙,2,롱', '2209') >= 50, 'I2: 2롱 matches 2,롱');
+  // 색 다른데 사이즈만 같다고 고르면 안 됨
+  const bad = pickBest('그레이,2숏', [
+    { barcode: 'BLACK', optionName: '블랙,2,롱', code: '2209', productName: '융기모 팬츠', purchaseName: '2209' }
+  ], '2209');
+  assert(bad === null || bad.barcode !== 'BLACK', 'I3: gray must not pick black');
+
+  const longPick = pickBest('블랙,1롱', [
+    { barcode: 'NOGI-L', optionName: '노기모ver,블랙,1,롱', code: '2209', purchaseName: '2209' },
+    { barcode: 'YUNG-L', optionName: '블랙,1,롱', code: '2209', productName: '융기모 팬츠 겨울', purchaseName: '2209' }
+  ], '2209');
+  assert(longPick?.barcode === 'YUNG-L', 'I4: 롱 → 융기모 unlabeled not 노기모');
+}
+
 console.log('All option-matching rule scenarios passed (size gate + 2209/6808 defaults + colors).');

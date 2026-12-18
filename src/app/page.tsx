@@ -2453,9 +2453,10 @@ export default function Home() {
 
   // 매칭 로직 개선: 자체상품코드(customProductCode), zigzagProductCode, 상품명 순으로 매칭
   function matchProductByZigzagCode(
-    returnItem: ReturnItem, 
+    returnItemInput: ReturnItem, 
     productList: ProductInfo[]
   ): ReturnItem {
+    let returnItem = returnItemInput;
     // 반품 엑셀에 상품코드(자체상품코드)가 있으면 → 셀메이트에서 해당 상품코드로 바로 특정 후 옵션 매칭 (1단계 상품명 유사도 불필요)
     // 지그재그 2209 등: 동일 코드 전부 후보로 두고 옵션(그룹)으로 1건 선택
     // 상품코드(13084868943 등)가 있으면 반드시 이 코드로만 후보 필터 → 옵션 매칭. 상품명(2628)으로 다른 상품 들어오는 것 방지
@@ -2482,32 +2483,31 @@ export default function Home() {
                 returnPurchaseName: returnItem.purchaseName
               });
 
-        if (!picked) {
-          console.log(`❌ 자체상품코드+패밀리 후보 옵션 매칭 실패: "${returnOpt}" — 잘못된 바코드 제거`);
-          return {
+        if (picked) {
+          const selectedProduct = picked.candidate;
+          console.log(
+            `✅ 자체상품코드/패밀리 옵션 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
+          );
+          const matched = {
             ...returnItem,
-            barcode: '',
-            matchedProductOption: undefined,
-            matchType: '옵션 미확정'
+            barcode: selectedProduct.barcode,
+            purchaseName: selectedProduct.purchaseName || selectedProduct.productName,
+            zigzagProductCode: selectedProduct.zigzagProductCode || '',
+            customProductCode: selectedProduct.customProductCode || '',
+            matchType: "custom_code_priority",
+            matchSimilarity: 1.0,
+            matchedProductName: selectedProduct.productName,
+            matchedProductOption: selectedProduct.optionName
           };
+          return doubleCheckBarcodeWithOption(matched, productList);
         }
-
-        const selectedProduct = picked.candidate;
-        console.log(
-          `✅ 자체상품코드/패밀리 옵션 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
-        );
-        const matched = {
+        // 실패 시 바코드만 비우고 아래 패밀리/스마트스토어 경로로 계속 진행
+        console.log(`⚠️ 자체상품코드 후보 매칭 실패 → 패밀리 경로 계속: "${returnOpt}"`);
+        returnItem = {
           ...returnItem,
-          barcode: selectedProduct.barcode,
-          purchaseName: selectedProduct.purchaseName || selectedProduct.productName,
-          zigzagProductCode: selectedProduct.zigzagProductCode || '',
-          customProductCode: selectedProduct.customProductCode || '',
-          matchType: "custom_code_priority",
-          matchSimilarity: 1.0,
-          matchedProductName: selectedProduct.productName,
-          matchedProductOption: selectedProduct.optionName
+          barcode: '',
+          matchedProductOption: undefined
         };
-        return doubleCheckBarcodeWithOption(matched, productList);
       }
     }
 
@@ -2529,46 +2529,45 @@ export default function Home() {
           returnProductName: returnItem.productName,
           returnPurchaseName: returnItem.purchaseName
         });
-        if (!picked) {
-          console.log(`❌ 상품코드(이름)+패밀리 옵션 매칭 실패: "${returnOpt}" — 잘못된 바코드 제거`);
-          return {
+        if (picked) {
+          const selectedProduct = picked.candidate;
+          const matched = {
             ...returnItem,
-            barcode: '',
-            matchedProductOption: undefined,
-            matchType: '옵션 미확정'
+            barcode: selectedProduct.barcode,
+            purchaseName: selectedProduct.purchaseName || selectedProduct.productName,
+            zigzagProductCode: selectedProduct.zigzagProductCode || '',
+            customProductCode: selectedProduct.customProductCode || '',
+            matchType: '상품코드_이름일치_우선',
+            matchSimilarity: 1.0,
+            matchedProductName: selectedProduct.productName,
+            matchedProductOption: selectedProduct.optionName
           };
+          console.log(
+            `✅ 상품코드(이름)/패밀리 매칭: "${nameForCodeMatch}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
+          );
+          return doubleCheckBarcodeWithOption(matched, productList);
         }
-        const selectedProduct = picked.candidate;
-        const matched = {
+        console.log(`⚠️ 상품코드(이름) 매칭 실패 → 패밀리 경로 계속: "${returnOpt}"`);
+        returnItem = {
           ...returnItem,
-          barcode: selectedProduct.barcode,
-          purchaseName: selectedProduct.purchaseName || selectedProduct.productName,
-          zigzagProductCode: selectedProduct.zigzagProductCode || '',
-          customProductCode: selectedProduct.customProductCode || '',
-          matchType: '상품코드_이름일치_우선',
-          matchSimilarity: 1.0,
-          matchedProductName: selectedProduct.productName,
-          matchedProductOption: selectedProduct.optionName
+          barcode: '',
+          matchedProductOption: undefined
         };
-        console.log(
-          `✅ 상품코드(이름)/패밀리 매칭: "${nameForCodeMatch}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
-        );
-        return doubleCheckBarcodeWithOption(matched, productList);
       }
     }
 
-    // 상품명이 "융기모 팬츠…" / "노기모ver추가…"처럼 코드 없이 2209 계열인 경우 → 패밀리 풀에서 옵션 매칭
+    // 상품명이 "융기모 팬츠…" / "노기모ver추가…" / 코드 2209 → 패밀리+옵션형상으로 매칭 (롱/숏/기본 포함)
     {
       const familyCode = detectSpecialProductCode(
         returnItem.productName,
         returnItem.purchaseName,
+        returnItem.customProductCode,
         returnItem.optionName
       );
       if (familyCode === '2209' || familyCode === '6808') {
         const returnOpt = returnItem.optionName?.trim() || '';
-        const family = collectSpecialFamilyProducts(productList, familyCode);
-        if (family.length > 0 && returnOpt) {
-          const picked = pickBestOptionCandidate(returnOpt, family, {
+        if (returnOpt) {
+          const picked = pickBestWithFamilyFallback(returnOpt, [], productList, {
             minScore: 50,
             productCodeHint: familyCode,
             returnProductName: returnItem.productName,
@@ -2577,7 +2576,7 @@ export default function Home() {
           if (picked) {
             const selectedProduct = picked.candidate;
             console.log(
-              `✅ ${familyCode} 패밀리(상품명) 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
+              `✅ ${familyCode} 패밀리/옵션형상 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
             );
             const matched = {
               ...returnItem,
@@ -3595,7 +3594,7 @@ export default function Home() {
           const needsMatch = !item.barcode || item.barcode === '-' || wrongCurrent;
           if (!needsMatch) return item;
 
-          const picked = pickBestOptionCandidate(returnOpt, productsForCode, {
+          const picked = pickBestWithFamilyFallback(returnOpt, productsForCode, storedProducts, {
             minScore: 50,
             productCodeHint: code,
             returnProductName: item.productName,
@@ -3604,7 +3603,7 @@ export default function Home() {
 
           if (picked) {
             if (picked.candidate.barcode !== item.barcode) {
-              console.log(`🔄 [${code}] 패밀리 재매칭: "${returnOpt}" → ${picked.candidate.optionName}`);
+              console.log(`🔄 [${code}] 패밀리/옵션형상 재매칭: "${returnOpt}" → ${picked.candidate.optionName}`);
             }
             return {
               ...item,
