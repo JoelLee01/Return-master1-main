@@ -4516,6 +4516,9 @@ export default function Home() {
   // 수거송장 입고 전용 로딩 — 전역 loading을 쓰지 않아 다른 버튼을 잠그지 않음
   const [isReceivingByTracking, setIsReceivingByTracking] = useState(false);
   const receivingByTrackingRef = useRef(false);
+  // 입고완료 목록 되돌리기/재매칭이동/날짜변경 전용 로딩
+  const [isMutatingCompleted, setIsMutatingCompleted] = useState(false);
+  const mutatingCompletedRef = useRef(false);
 
   // 레드(오류) 알림 시 메인 전체 배경 한 번 블링크 (1.5초 유지)
   useEffect(() => {
@@ -4819,107 +4822,126 @@ export default function Home() {
     setModalLevel(prev => prev + 10);
   };
 
+  // 입고완료 목록 변경 공통 처리 — 전역 loading 미사용, finally로 전용 로딩 항상 해제
+  const runCompletedListMutation = (
+    successMessage: string,
+    mutate: () => { pendingReturns: ReturnItem[]; completedReturns: ReturnItem[] }
+  ): boolean => {
+    if (mutatingCompletedRef.current) {
+      setMessage('처리 중입니다. 잠시만 기다려주세요.');
+      return false;
+    }
+
+    mutatingCompletedRef.current = true;
+    setIsMutatingCompleted(true);
+
+    try {
+      const next = mutate();
+      dispatch({
+        type: 'SET_RETURNS',
+        payload: {
+          ...returnState,
+          pendingReturns: next.pendingReturns,
+          completedReturns: next.completedReturns
+        }
+      });
+
+      setMessage(successMessage);
+      setSelectedCompletedItems([]);
+      setSelectAllCompleted(false);
+
+      try {
+        const saved = saveLocalData({
+          ...returnState,
+          pendingReturns: next.pendingReturns,
+          completedReturns: next.completedReturns
+        });
+        if (!saved) {
+          setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+        }
+      } catch (persistError) {
+        console.error('입고완료 목록 변경 후 저장 실패:', persistError);
+        setMessage(
+          `${successMessage} (화면 반영은 완료되었으나 저장에 실패했습니다: ${
+            persistError instanceof Error ? persistError.message : String(persistError)
+          })`
+        );
+      }
+      return true;
+    } catch (error) {
+      console.error('입고완료 목록 변경 오류:', error);
+      setMessage(
+        `처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
+    } finally {
+      mutatingCompletedRef.current = false;
+      setIsMutatingCompleted(false);
+    }
+  };
+
   // 입고완료 항목을 입고전으로 되돌리는 함수
   const handleRevertSelectedCompleted = () => {
     if (selectedCompletedItems.length === 0) return;
-    
-    setLoading(true);
-    
-    // 선택된 항목들
-    const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
-    
-    // 입고전으로 되돌릴 항목들 (completedAt과 status 제거)
-    const revertedItems = selectedItems.map(item => {
-      const { completedAt, status, ...rest } = item;
-      return {
-        ...rest,
-        status: 'PENDING' as const
-      };
-    });
-    
-    // 입고완료 목록에서 선택된 항목 제거
-    const newCompletedReturns = returnState.completedReturns.filter(item => 
-      !selectedItems.some(selected => 
-        selected.orderNumber === item.orderNumber &&
-        selected.productName === item.productName &&
-        selected.optionName === item.optionName &&
-        selected.returnTrackingNumber === item.returnTrackingNumber
-      )
-    );
-    
-    // 상태 업데이트
-    const updatedPendingReturns = [...returnState.pendingReturns, ...revertedItems];
-    
-    dispatch({
-      type: 'SET_RETURNS',
-      payload: {
-        ...returnState,
-        pendingReturns: updatedPendingReturns,
-        completedReturns: newCompletedReturns
+    const count = selectedCompletedItems.length;
+
+    runCompletedListMutation(
+      `${count}개의 항목이 입고전 목록으로 되돌아갔습니다.`,
+      () => {
+        const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
+        const revertedItems = selectedItems.map(item => {
+          const { completedAt, status, ...rest } = item;
+          return {
+            ...rest,
+            status: 'PENDING' as const
+          };
+        });
+        const newCompletedReturns = returnState.completedReturns.filter(item =>
+          !selectedItems.some(selected =>
+            selected.orderNumber === item.orderNumber &&
+            selected.productName === item.productName &&
+            selected.optionName === item.optionName &&
+            selected.returnTrackingNumber === item.returnTrackingNumber
+          )
+        );
+        return {
+          pendingReturns: [...returnState.pendingReturns, ...revertedItems],
+          completedReturns: newCompletedReturns
+        };
       }
-    });
-    
-    // 로컬 스토리지 업데이트 (분리 저장)
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('completedReturns', JSON.stringify(newCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
-    setMessage(`${selectedCompletedItems.length}개의 항목이 입고전 목록으로 되돌아갔습니다.`);
-    setSelectedCompletedItems([]);
-    setSelectAllCompleted(false);
-    setLoading(false);
+    );
   };
 
   // 입고완료 항목을 입고전으로 이동하여 재매칭 가능하게 만드는 함수
   const handleMoveToPendingForRematch = () => {
     if (selectedCompletedItems.length === 0) return;
-    
-    setLoading(true);
-    
-    // 선택된 항목들
-    const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
-    
-    // 입고전으로 이동할 항목들 (completedAt과 status 제거)
-    const revertedItems = selectedItems.map(item => {
-      const { completedAt, status, ...rest } = item;
-      return {
-        ...rest,
-        status: 'PENDING' as const
-      };
-    });
-    
-    // 입고완료 목록에서 선택된 항목 제거
-    const newCompletedReturns = returnState.completedReturns.filter(item => 
-      !selectedItems.some(selected => 
-        selected.orderNumber === item.orderNumber &&
-        selected.productName === item.productName &&
-        selected.optionName === item.optionName &&
-        selected.returnTrackingNumber === item.returnTrackingNumber
-      )
-    );
-    
-    // 입고전 목록에 추가
-    const updatedPendingReturns = [...returnState.pendingReturns, ...revertedItems];
-    
-    // 상태 업데이트
-    dispatch({
-      type: 'SET_RETURNS',
-      payload: {
-        ...returnState,
-        pendingReturns: updatedPendingReturns,
-        completedReturns: newCompletedReturns
+    const count = selectedCompletedItems.length;
+
+    runCompletedListMutation(
+      `${count}개의 항목이 입고전 목록으로 이동되어 재매칭이 가능합니다.`,
+      () => {
+        const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
+        const revertedItems = selectedItems.map(item => {
+          const { completedAt, status, ...rest } = item;
+          return {
+            ...rest,
+            status: 'PENDING' as const
+          };
+        });
+        const newCompletedReturns = returnState.completedReturns.filter(item =>
+          !selectedItems.some(selected =>
+            selected.orderNumber === item.orderNumber &&
+            selected.productName === item.productName &&
+            selected.optionName === item.optionName &&
+            selected.returnTrackingNumber === item.returnTrackingNumber
+          )
+        );
+        return {
+          pendingReturns: [...returnState.pendingReturns, ...revertedItems],
+          completedReturns: newCompletedReturns
+        };
       }
-    });
-    
-    // 로컬 스토리지 업데이트
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('completedReturns', JSON.stringify(newCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
-    setMessage(`${selectedCompletedItems.length}개의 항목이 입고전 목록으로 이동되어 재매칭이 가능합니다.`);
-    setSelectedCompletedItems([]);
-    setSelectAllCompleted(false);
-    setLoading(false);
+    );
   };
 
   // 메인화면에서 재매칭 모달을 직접 열기 위한 함수
@@ -4956,44 +4978,32 @@ export default function Home() {
   // 날짜 변경 처리 함수
   const handleDateChange = (newDate: string) => {
     if (selectedCompletedItems.length === 0) return;
-    
-    setLoading(true);
-    const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
-    
-    // 선택된 항목들의 날짜를 변경 (completedAt 필드 사용)
-    const updatedItems = selectedItems.map(item => ({
-      ...item,
-      completedAt: new Date(newDate)
-    }));
-    
-    // completedReturns에서 해당 항목들 제거
-    const newCompletedReturns = returnState.completedReturns.filter(item =>
-      !selectedItems.some(selected =>
-        selected.orderNumber === item.orderNumber &&
-        selected.productName === item.productName &&
-        selected.optionName === item.optionName &&
-        selected.returnTrackingNumber === item.returnTrackingNumber
-      )
+    const count = selectedCompletedItems.length;
+    const dateLabel = new Date(newDate).toLocaleDateString('ko-KR');
+
+    const ok = runCompletedListMutation(
+      `${count}개 항목의 날짜가 ${dateLabel}로 변경되었습니다.`,
+      () => {
+        const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
+        const updatedItems = selectedItems.map(item => ({
+          ...item,
+          completedAt: new Date(newDate)
+        }));
+        const newCompletedReturns = returnState.completedReturns.filter(item =>
+          !selectedItems.some(selected =>
+            selected.orderNumber === item.orderNumber &&
+            selected.productName === item.productName &&
+            selected.optionName === item.optionName &&
+            selected.returnTrackingNumber === item.returnTrackingNumber
+          )
+        );
+        return {
+          pendingReturns: returnState.pendingReturns,
+          completedReturns: [...newCompletedReturns, ...updatedItems]
+        };
+      }
     );
-    
-    // updatedItems를 completedReturns에 추가
-    const finalCompletedReturns = [...newCompletedReturns, ...updatedItems];
-    
-    // 상태 업데이트
-    dispatch({
-      type: 'SET_RETURNS',
-      payload: { ...returnState, completedReturns: finalCompletedReturns }
-    });
-    
-    // 로컬 스토리지 업데이트
-    localStorage.setItem('completedReturns', JSON.stringify(finalCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
-    setMessage(`${selectedCompletedItems.length}개 항목의 날짜가 ${new Date(newDate).toLocaleDateString('ko-KR')}로 변경되었습니다.`);
-    setSelectedCompletedItems([]);
-    setSelectAllCompleted(false);
-    setIsDateChangeModalOpen(false);
-    setLoading(false);
+    if (ok) setIsDateChangeModalOpen(false);
   };
 
   // 반품 데이터 업로드 핸들러
@@ -5388,22 +5398,28 @@ export default function Home() {
                       <span className="ml-2 text-gray-600 text-sm">({items.length}개)</span>
                     </div>
                     {selectedCompletedItems.length > 0 && (
-                      <div className="flex space-x-2">
+                      <div className="flex space-x-2 items-center">
+                        {isMutatingCompleted && (
+                          <span className="text-sm text-blue-700">처리 중...</span>
+                        )}
                         <button 
-                          className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded"
+                          className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
+                          disabled={isMutatingCompleted}
                         >
-                          되돌리기 ({selectedCompletedItems.length})
+                          {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
-                          className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+                          className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
+                          disabled={isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
-                          className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded"
+                          className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
+                          disabled={isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
@@ -5431,22 +5447,28 @@ export default function Home() {
                       <span className="ml-2 text-gray-600 text-sm">({currentDateItems.length}개)</span>
                     </div>
                                       {selectedCompletedItems.length > 0 && (
-                      <div className="flex space-x-2">
+                      <div className="flex space-x-2 items-center">
+                        {isMutatingCompleted && (
+                          <span className="text-sm text-blue-700">처리 중...</span>
+                        )}
                         <button 
-                          className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded"
+                          className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
+                          disabled={isMutatingCompleted}
                         >
-                          되돌리기 ({selectedCompletedItems.length})
+                          {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
-                          className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded"
+                          className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
+                          disabled={isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
-                          className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded"
+                          className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
+                          disabled={isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
