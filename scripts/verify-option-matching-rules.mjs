@@ -251,4 +251,42 @@ function assert(cond, msg) {
   assert(picked?.barcode === 'RIGHT', 'F4: 블루네이비 → 블루네이비 barcode');
 }
 
+// --- G. 실제 표시 형식: optionName = '노기모ver,아이보리,1,기본' (purchaseName 따로 2209) ---
+{
+  const candidates = [
+    {
+      barcode: 'B-10207420067',
+      optionName: '노기모ver,아이보리,1,기본',
+      code: '2209',
+      productName: '여름',
+      purchaseName: '2209'
+    },
+    {
+      barcode: 'B-YUNG',
+      optionName: '융기모ver,아이보리,1,기본',
+      code: '2209',
+      productName: '겨울 융기모',
+      purchaseName: '2209'
+    },
+    {
+      barcode: 'B-PLAIN',
+      optionName: '아이보리,1,기본',
+      code: '2209',
+      productName: '겨울 융기모 팬츠',
+      purchaseName: '2209'
+    }
+  ];
+  const picked = pickBest('아이보리,1기본', candidates, '2209');
+  assert(picked?.barcode !== 'B-10207420067', 'G1: must not pick 노기모ver display format');
+  assert(picked?.barcode === 'B-YUNG' || picked?.barcode === 'B-PLAIN', 'G2: 융기모/미표기');
+
+  // 노기모만 있으면 매칭 실패 (오매칭 유지 금지)
+  const onlyNogi = pickBest('아이보리,1기본', [candidates[0]], '2209');
+  assert(onlyNogi === null, 'G3: only 노기모 → null (clear barcode)');
+
+  // 반품에 노기모 명시 시에는 허용
+  const explicit = pickBest('노기모ver,아이보리,3기본', [candidates[0]], '2209');
+  assert(explicit?.barcode === 'B-10207420067', 'G4: explicit 노기모ver still matches');
+}
+
 console.log('All option-matching rule scenarios passed (size gate + 2209/6808 defaults + colors).');

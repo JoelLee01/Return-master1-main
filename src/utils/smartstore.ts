@@ -5,7 +5,8 @@ import {
   optionScoreByCommaParts,
   extractLetterSize,
   letterSizesConflict,
-  pickBestOptionCandidate
+  pickBestOptionCandidate,
+  isWrongDefaultVersionMatch
 } from '@/utils/optionMatching';
 
 // 색상 추출 헬퍼 함수
@@ -370,16 +371,22 @@ export function doubleCheckBarcodeWithOption(
     return returnItem;
   }
 
-  const groupScore = optionMatchScoreByGroups(returnOptionName, productOptionName, {
+  const versionContext = {
     productCode:
+      returnItem.productName ||
+      returnItem.customProductCode ||
       matchedProduct.customProductCode ||
       matchedProduct.zigzagProductCode ||
-      returnItem.customProductCode ||
-      returnItem.productName,
+      matchedProduct.purchaseName,
     productName: matchedProduct.productName || returnItem.productName,
     purchaseName: matchedProduct.purchaseName || returnItem.purchaseName
-  });
-  if (groupScore >= 75) {
+  };
+  const groupScore = optionMatchScoreByGroups(returnOptionName, productOptionName, versionContext);
+
+  // 버전 없는 2209가 노기모에 붙어 있으면 통과시키지 않음
+  if (isWrongDefaultVersionMatch(returnOptionName, productOptionName, versionContext)) {
+    console.log(`❌ 더블체크 실패: 기본버전 불일치 (${productOptionName}) — 재매칭 시도`);
+  } else if (groupScore >= 75) {
     console.log(`✅ 더블체크 통과: 그룹 매칭 ${groupScore}점`);
     return returnItem;
   }
@@ -452,6 +459,35 @@ export function doubleCheckBarcodeWithOption(
   if (optionMatches.length === 0) {
     console.log(`⚠️ 더블체크 재매칭 실패: 옵션명이 있는 다른 상품을 찾을 수 없음`);
     return returnItem;
+  }
+
+  // 2209/6808: 기본 버전 룰로 먼저 재선택
+  const codeHint =
+    returnItem.productName ||
+    returnItem.customProductCode ||
+    matchedProduct.purchaseName ||
+    matchedProduct.customProductCode ||
+    '';
+  const pickedDefault = pickBestOptionCandidate(returnOptionName, optionMatches, {
+    minScore: 50,
+    productCodeHint: codeHint,
+    returnProductName: returnItem.productName,
+    returnPurchaseName: returnItem.purchaseName
+  });
+  if (pickedDefault && pickedDefault.candidate.barcode && pickedDefault.candidate.barcode !== returnItem.barcode) {
+    console.log(
+      `✅ 더블체크 기본버전 재매칭: "${returnOptionName}" → "${pickedDefault.candidate.optionName}" (${pickedDefault.score})`
+    );
+    return {
+      ...returnItem,
+      barcode: pickedDefault.candidate.barcode,
+      purchaseName: pickedDefault.candidate.purchaseName || pickedDefault.candidate.productName,
+      zigzagProductCode: pickedDefault.candidate.zigzagProductCode || returnItem.zigzagProductCode,
+      customProductCode: pickedDefault.candidate.customProductCode || returnItem.customProductCode,
+      matchType: returnItem.matchType ? `${returnItem.matchType} (기본버전 재매칭)` : '기본버전 재매칭',
+      matchedProductName: pickedDefault.candidate.productName,
+      matchedProductOption: pickedDefault.candidate.optionName
+    };
   }
 
   // 6808 전용: 반품 건이 6808일 때만 콤마(,) 기준 매칭 적용. matchedProduct만 6808인 경우(다른 상품이 잘못 6808 바코드로 나온 경우) 건드리지 않음
@@ -576,7 +612,26 @@ export function doubleCheckBarcodeWithOption(
     };
   }
   
-  // 재매칭 실패 시 원래 아이템 반환 (경고만 표시)
+  // 재매칭 실패: 2209/6808 기본버전 오매칭(노기모 등)이면 바코드 제거
+  const wrongDefault = isWrongDefaultVersionMatch(returnOptionName, productOptionName, {
+    productCode:
+      returnItem.productName ||
+      returnItem.customProductCode ||
+      matchedProduct.customProductCode ||
+      matchedProduct.purchaseName,
+    productName: matchedProduct.productName || returnItem.productName,
+    purchaseName: matchedProduct.purchaseName || returnItem.purchaseName
+  });
+  if (wrongDefault) {
+    console.log(`🧹 더블체크: 기본버전 불일치 바코드 제거 "${productOptionName}"`);
+    return {
+      ...returnItem,
+      barcode: '',
+      matchedProductOption: undefined,
+      matchType: '옵션 미확정(기본버전)'
+    };
+  }
+
   console.log(`⚠️ 더블체크 재매칭 실패: 옵션명 "${returnOptionName}"에 맞는 상품을 찾을 수 없음 (최고 점수: ${bestMatch?.score || 0}점)`);
   return returnItem;
 }

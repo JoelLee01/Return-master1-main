@@ -1,5 +1,6 @@
 import { createContext, useContext, useReducer, ReactNode, Dispatch } from 'react';
 import { ReturnItem, ProductInfo } from '@/types/returns';
+import { pickBestOptionCandidate } from '@/utils/optionMatching';
 
 // 색상 추출 헬퍼 함수
 function extractColorFromOption(optionText: string): string | null {
@@ -153,69 +154,19 @@ function returnReducer(state: ReturnState, action: ReturnAction): ReturnState {
           return returnItem;
         }
 
-        // 옵션명을 고려한 최적 매칭 헬퍼 함수 - 점수 기반 시스템
+        // 옵션명 매칭 (2209/6808 기본 버전·사이즈 게이트 포함 — includes 폴백 금지)
         const findBestMatchWithOption = (candidates: any[]): any | null => {
-          if (candidates.length === 0) {
-            return null;
-          }
+          if (candidates.length === 0) return null;
+          const returnOpt = (returnItem.optionName || '').trim();
+          if (!returnOpt) return candidates[0];
 
-          // 옵션명이 없는 경우 첫 번째 상품 반환
-          if (!returnItem.optionName || returnItem.optionName.trim() === '') {
-            return candidates[0];
-          }
-
-          const returnOptionName = returnItem.optionName.toLowerCase().trim();
-
-          // 모든 후보에 대해 매칭 점수 계산
-          const scoredCandidates = candidates.map(product => {
-            if (!product.optionName) {
-              return { product, score: 0, reason: '옵션명 없음' };
-            }
-
-            const productOptionName = product.optionName.toLowerCase().trim();
-            let score = 0;
-            let reason = '';
-
-            // 1. 정확 일치 (최고 점수)
-            if (productOptionName === returnOptionName) {
-              score = 100;
-              reason = '정확 일치';
-            }
-            // 2. 부분 일치 (포함 관계)
-            else if (productOptionName.includes(returnOptionName) || returnOptionName.includes(productOptionName)) {
-              score = 80;
-              reason = '부분 일치';
-            }
-            // 3. 색상 일치
-            else {
-              const returnColor = extractColorFromOption(returnOptionName);
-              const productColor = extractColorFromOption(productOptionName);
-              
-              if (returnColor && productColor && returnColor === productColor) {
-                score = 60;
-                reason = '색상 일치';
-              }
-              // 4. 유사도 계산
-              else {
-                const similarity = calculateStringSimilarity(returnOptionName, productOptionName);
-                score = Math.round(similarity * 50); // 0-50점
-                reason = `유사도 ${similarity.toFixed(2)}`;
-              }
-            }
-
-            return { product, score, reason };
+          const picked = pickBestOptionCandidate(returnOpt, candidates, {
+            minScore: 50,
+            productCodeHint: returnItem.productName || returnItem.customProductCode || returnItem.zigzagProductCode,
+            returnProductName: returnItem.productName,
+            returnPurchaseName: returnItem.purchaseName
           });
-
-          // 점수 순으로 정렬 (높은 점수 우선)
-          scoredCandidates.sort((a, b) => b.score - a.score);
-
-          // 최고 점수 상품 선택 (점수가 30 이상인 경우만)
-          const bestMatch = scoredCandidates[0];
-          if (bestMatch.score >= 30) {
-            return bestMatch.product;
-          } else {
-            return null;
-          }
+          return picked?.candidate ?? null;
         };
         
         // 1. 자체상품코드 정확 매칭 시도 (옵션명 고려)
