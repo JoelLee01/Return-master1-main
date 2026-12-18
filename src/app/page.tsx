@@ -18,6 +18,7 @@ import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/
 import {
   optionMatchScoreByGroups,
   pickBestOptionCandidate,
+  isWrongDefaultVersionMatch,
   extractLetterSize,
   letterSizesConflict
 } from '@/utils/optionMatching';
@@ -2479,8 +2480,14 @@ export default function Home() {
               });
 
         if (!picked) {
-          console.log(`❌ 자체상품코드 후보 ${customCodeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
-          return returnItem;
+          console.log(`❌ 자체상품코드 후보 ${customCodeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}" — 잘못된 바코드 제거`);
+          // 이전 오매칭(노기모 등)이 localStorage에 남아 있지 않도록 클리어
+          return {
+            ...returnItem,
+            barcode: '',
+            matchedProductOption: undefined,
+            matchType: '옵션 미확정'
+          };
         }
 
         const selectedProduct = picked.candidate;
@@ -2521,8 +2528,13 @@ export default function Home() {
           returnPurchaseName: returnItem.purchaseName
         });
         if (!picked) {
-          console.log(`❌ 상품코드(이름) 후보 ${codeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
-          return returnItem;
+          console.log(`❌ 상품코드(이름) 후보 ${codeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}" — 잘못된 바코드 제거`);
+          return {
+            ...returnItem,
+            barcode: '',
+            matchedProductOption: undefined,
+            matchType: '옵션 미확정'
+          };
         }
         const selectedProduct = picked.candidate;
         const matched = {
@@ -2632,10 +2644,15 @@ export default function Home() {
         }
 
         // 그룹 점수 (2209/6808 기본 버전 룰·사이즈 게이트 포함)
+        // 반품 상품명(2209 등)을 productCode로 넘겨 버전 룰이 빠지지 않게 함
         const groupScore = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName || '', {
-          productCode: product.customProductCode || product.zigzagProductCode,
+          productCode:
+            returnItem.productName ||
+            returnItem.customProductCode ||
+            product.customProductCode ||
+            product.zigzagProductCode,
           productName: product.productName,
-          purchaseName: product.purchaseName
+          purchaseName: product.purchaseName || returnItem.purchaseName
         });
 
         // 1. 정확 일치 (최고 점수)
@@ -3508,15 +3525,16 @@ export default function Home() {
           ? doubleCheckBarcodeWithOption(matched, storedProducts)
           : matched;
       });
-      // 6808/2209: 기본 버전 룰로 재선택 (버전 없으면 양기모/융기모)
+      // 6808/2209: 기본 버전 룰로 재선택 (버전 없으면 양기모/융기모). 실패 시 오매칭 바코드 제거.
       const rematchByDefaultVersion = (code: '6808' | '2209') => {
         const hasCode = (s: string) => (s || '').trim().includes(code);
         const productsForCode = storedProducts.filter(p =>
           (p.optionName || '').trim() &&
           (hasCode(p.purchaseName || '') || hasCode(p.productName || '') || hasCode(p.optionName || '') ||
-            (p.customProductCode || '').trim() === code || (p.zigzagProductCode || '').trim() === code)
+            (p.customProductCode || '').trim() === code || (p.zigzagProductCode || '').trim() === code ||
+            // 2209: 옵션에 융기모/노기모/코듀만 있어도 후보에 포함 (사입명 누락 대비)
+            (code === '2209' && /융기모|노기모|코듀/.test(p.optionName || '')))
         );
-        const barcodes = new Set(productsForCode.map(p => p.barcode));
         matchedReturns = matchedReturns.map(item => {
           const itemIsCode =
             hasCode(item.productName || '') ||
@@ -3524,21 +3542,45 @@ export default function Home() {
             hasCode(item.customProductCode || '') ||
             (item.customProductCode || '').trim() === code;
           if (!itemIsCode) return item;
-          if (!item.barcode || item.barcode === '-' || !barcodes.has(item.barcode)) return item;
           const returnOpt = (item.optionName || '').trim();
           if (!returnOpt) return item;
+
+          const currentProduct = storedProducts.find(p => p.barcode === item.barcode);
+          const wrongCurrent =
+            !!item.barcode &&
+            item.barcode !== '-' &&
+            !!currentProduct &&
+            isWrongDefaultVersionMatch(returnOpt, currentProduct.optionName || '', {
+              productCode: code,
+              productName: currentProduct.productName || item.productName,
+              purchaseName: currentProduct.purchaseName || item.purchaseName
+            });
+
           const picked = pickBestOptionCandidate(returnOpt, productsForCode, {
             minScore: 50,
             productCodeHint: code,
             returnProductName: item.productName,
             returnPurchaseName: item.purchaseName
           });
+
           if (picked && picked.candidate.barcode !== item.barcode) {
+            console.log(`🔄 [${code}] 기본버전 재매칭: "${returnOpt}" → ${picked.candidate.optionName}`);
             return {
               ...item,
               barcode: picked.candidate.barcode,
               purchaseName: picked.candidate.purchaseName || picked.candidate.productName,
               matchedProductOption: picked.candidate.optionName
+            };
+          }
+
+          // 맞는 후보가 없고 현재가 노기모 등 오매칭이면 바코드 제거 (틀린 채 방치 금지)
+          if ((!picked || wrongCurrent) && wrongCurrent) {
+            console.log(`🧹 [${code}] 기본버전 불일치 바코드 제거: "${returnOpt}" was ${currentProduct?.optionName}`);
+            return {
+              ...item,
+              barcode: '',
+              matchedProductOption: undefined,
+              matchType: '옵션 미확정(기본버전)'
             };
           }
           return item;

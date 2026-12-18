@@ -478,6 +478,61 @@ function defaultVersionExplicitness(
   return 0; // 버전 미표기 = 기본으로 통과했지만 명시보다 후순위
 }
 
+/**
+ * 반품 옵션에 버전이 없을 때 2209/6808 기본 버전을 만족하는 후보만 남김.
+ * (노기모/코듀 등을 includes 경로로 다시 고르지 못하게 사전 필터)
+ */
+export function filterCandidatesForDefaultVersion<T extends {
+  optionName?: string;
+  productName?: string;
+  purchaseName?: string;
+  customProductCode?: string;
+}>(
+  returnOption: string,
+  candidates: T[],
+  options?: {
+    productCodeHint?: string;
+    returnProductName?: string;
+    returnPurchaseName?: string;
+  }
+): T[] {
+  if (!candidates.length) return candidates;
+  if (parseOptionGroups(returnOption).versions.length > 0) return candidates;
+
+  const code =
+    detectSpecialProductCode(
+      options?.productCodeHint,
+      options?.returnProductName,
+      options?.returnPurchaseName,
+      returnOption,
+      ...candidates.flatMap((c) => [c.customProductCode, c.productName, c.purchaseName, c.optionName])
+    ) || null;
+
+  if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return candidates;
+
+  return candidates.filter((c) =>
+    productSatisfiesDefaultVersion(c.optionName || '', code, c.productName)
+  );
+}
+
+/** 현재 매칭 상품이 반품(버전 없음)의 기본 버전 룰을 깨는지 */
+export function isWrongDefaultVersionMatch(
+  returnOption: string,
+  productOption: string,
+  context?: OptionMatchContext
+): boolean {
+  if (parseOptionGroups(returnOption).versions.length > 0) return false;
+  const code = detectSpecialProductCode(
+    context?.productCode,
+    context?.productName,
+    context?.purchaseName,
+    returnOption,
+    productOption
+  );
+  if (!code || !DEFAULT_VERSION_BY_PRODUCT_CODE[code]) return false;
+  return !productSatisfiesDefaultVersion(productOption, code, context?.productName);
+}
+
 export function pickBestOptionCandidate<T extends {
   optionName?: string;
   customProductCode?: string;
@@ -497,7 +552,12 @@ export function pickBestOptionCandidate<T extends {
 ): { candidate: T; score: number } | null {
   if (!candidates.length) return null;
   const minScore = options?.minScore ?? 50;
-  const scored = candidates.map((candidate) => {
+
+  // 버전 없는 2209/6808: 노기모·코듀 등 기본 버전 불일치 후보를 아예 제외
+  const pool = filterCandidatesForDefaultVersion(returnOption, candidates, options);
+  if (!pool.length) return null;
+
+  const scored = pool.map((candidate) => {
     const opt = (candidate.optionName || '').trim();
     const codeHint =
       detectSpecialProductCode(
@@ -517,7 +577,11 @@ export function pickBestOptionCandidate<T extends {
           purchaseName: candidate.purchaseName
         })
       : 0;
-    const explicit = defaultVersionExplicitness(opt, candidate.productName, detectSpecialProductCode(codeHint, opt, candidate.productName, candidate.purchaseName));
+    const explicit = defaultVersionExplicitness(
+      opt,
+      candidate.productName,
+      detectSpecialProductCode(codeHint, opt, candidate.productName, candidate.purchaseName)
+    );
     return { candidate, score, explicit };
   });
   scored.sort((a, b) => {
