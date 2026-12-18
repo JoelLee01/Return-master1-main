@@ -15,7 +15,12 @@ import PendingReturnsModal from '@/components/PendingReturnsModal';
 import ManualRematchModal from '@/components/ManualRematchModal';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
 import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/utils/smartstore';
-import { optionMatchScoreByGroups } from '@/utils/optionMatching';
+import {
+  optionMatchScoreByGroups,
+  pickBestOptionCandidate,
+  extractLetterSize,
+  letterSizesConflict
+} from '@/utils/optionMatching';
 import { utils, read } from 'xlsx';
 
 // 전역 오류 처리기 재정의를 방지하는 원본 콘솔 메서드 보존
@@ -2461,25 +2466,25 @@ export default function Home() {
       });
       
       if (customCodeCandidates.length > 0) {
-        let selectedProduct: ProductInfo;
-        if (customCodeCandidates.length === 1) {
-          selectedProduct = customCodeCandidates[0];
-          console.log(`✅ 자체상품코드 후보 1건: [${selectedProduct.optionName}]`);
-        } else {
-          const returnOpt = returnItem.optionName?.trim() || '';
-          const returnSizePart = (returnOpt.match(/,(\s*(?:xxl|xl|l|m|s)\s*)$/i) || [])[1]?.replace(/\s/g, '').toLowerCase();
-          const scored = customCodeCandidates.map(p => {
-            const opt = (p.optionName || '').trim();
-            let score = returnOpt ? optionMatchScoreByGroups(returnOpt, opt) : 50;
-            const productSizePart = (opt.match(/,(\s*(?:xxl|xl|l|m|s)\s*)$/i) || [])[1]?.replace(/\s/g, '').toLowerCase();
-            if (returnSizePart && productSizePart && returnSizePart !== productSizePart) score = 0;
-            return { product: p, score };
-          });
-          scored.sort((a, b) => b.score - a.score);
-          const best = scored[0];
-          selectedProduct = best && best.score >= 50 ? best.product : customCodeCandidates[0];
-          console.log(`✅ 자체상품코드 옵션 그룹 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${best?.score ?? 0})`);
+        const returnOpt = returnItem.optionName?.trim() || '';
+        // 옵션 점수 미달 시 첫 후보 폴백 금지 — 틀린 바코드보다 미매칭이 안전
+        const picked =
+          customCodeCandidates.length === 1 && !returnOpt
+            ? { candidate: customCodeCandidates[0], score: 50 }
+            : pickBestOptionCandidate(returnOpt, customCodeCandidates, {
+                minScore: returnOpt ? 50 : 0,
+                productCodeHint: returnCode
+              });
+
+        if (!picked) {
+          console.log(`❌ 자체상품코드 후보 ${customCodeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
+          return returnItem;
         }
+
+        const selectedProduct = picked.candidate;
+        console.log(
+          `✅ 자체상품코드 옵션 그룹 매칭: "${returnOpt}" → [${selectedProduct.optionName}] (점수 ${picked.score})`
+        );
         const matched = {
           ...returnItem,
           barcode: selectedProduct.barcode,
@@ -2507,17 +2512,15 @@ export default function Home() {
       );
       if (codeCandidates.length > 0) {
         const returnOpt = returnItem.optionName?.trim() || '';
-        const returnSizePart = (returnOpt.match(/,(\s*(?:xxl|xl|l|m|s)\s*)$/i) || [])[1]?.replace(/\s/g, '').toLowerCase();
-        const scored = codeCandidates.map(p => {
-          const opt = (p.optionName || '').trim();
-          const productSizePart = (opt.match(/,(\s*(?:xxl|xl|l|m|s)\s*)$/i) || [])[1]?.replace(/\s/g, '').toLowerCase();
-          let score = returnOpt ? optionMatchScoreByGroups(returnOpt, opt) : 50;
-          if (returnSizePart && productSizePart && returnSizePart !== productSizePart) score = 0;
-          return { product: p, score };
+        const picked = pickBestOptionCandidate(returnOpt, codeCandidates, {
+          minScore: returnOpt ? 50 : 0,
+          productCodeHint: nameForCodeMatch
         });
-        scored.sort((a, b) => b.score - a.score);
-        const best = scored[0];
-        const selectedProduct = best && best.score >= 30 ? best.product : codeCandidates[0];
+        if (!picked) {
+          console.log(`❌ 상품코드(이름) 후보 ${codeCandidates.length}건 중 옵션 매칭 실패: "${returnOpt}"`);
+          return returnItem;
+        }
+        const selectedProduct = picked.candidate;
         const matched = {
           ...returnItem,
           barcode: selectedProduct.barcode,
@@ -2529,7 +2532,9 @@ export default function Home() {
           matchedProductName: selectedProduct.productName,
           matchedProductOption: selectedProduct.optionName
         };
-        console.log(`✅ 상품코드(이름) 우선 매칭: "${nameForCodeMatch}" → [${selectedProduct.optionName}] (후보 ${codeCandidates.length}건)`);
+        console.log(
+          `✅ 상품코드(이름) 우선 매칭: "${nameForCodeMatch}" → [${selectedProduct.optionName}] (점수 ${picked.score}, 후보 ${codeCandidates.length}건)`
+        );
         return doubleCheckBarcodeWithOption(matched, productList);
       }
     }
@@ -2602,7 +2607,7 @@ export default function Home() {
       const returnOptionName = returnItem.optionName.toLowerCase().trim();
       console.log(`🔍 옵션명 매칭 시작: "${returnItem.optionName}" (후보 ${candidates.length}개)`);
 
-      const returnSize = extractSizeFromOption(returnOptionName);
+      const returnSize = extractLetterSize(returnOptionName);
 
       // 모든 후보에 대해 매칭 점수 계산
       const scoredCandidates = candidates.map(product => {
@@ -2614,39 +2619,52 @@ export default function Home() {
         let score = 0;
         let reason = '';
 
-        // 사이즈 불일치 시 0점 (블랙,M vs 블랙,XL 등 6808 이슈 방지)
-        const productSize = extractSizeFromOption(productOptionName);
-        if (returnSize && productSize && returnSize !== productSize) {
+        // 사이즈 불일치 시 0점 (블랙,M vs 블랙,XL / XL vs 2XL)
+        const productSize = extractLetterSize(productOptionName);
+        if (letterSizesConflict(returnSize, productSize)) {
           score = 0;
           reason = `사이즈 불일치 (${returnSize} vs ${productSize})`;
           return { product, score, reason };
         }
+
+        // 그룹 점수 (2209/6808 기본 버전 룰·사이즈 게이트 포함)
+        const groupScore = optionMatchScoreByGroups(returnItem.optionName || '', product.optionName || '', {
+          productCode: product.customProductCode || product.zigzagProductCode,
+          productName: product.productName,
+          purchaseName: product.purchaseName
+        });
 
         // 1. 정확 일치 (최고 점수)
         if (productOptionName === returnOptionName) {
           score = 100;
           reason = '정확 일치';
         }
-        // 2. 부분 일치 (포함 관계)
-        else if (productOptionName.includes(returnOptionName) || returnOptionName.includes(productOptionName)) {
-          score = 80;
+        // 2. 그룹 매칭
+        else if (groupScore >= 75) {
+          score = Math.max(groupScore, 75);
+          reason = `그룹매칭 ${groupScore}점`;
+        }
+        // 3. 부분 일치 — 그룹이 버전/사이즈로 거부(0)면 제외
+        else if (groupScore > 0 && (productOptionName.includes(returnOptionName) || returnOptionName.includes(productOptionName))) {
+          score = Math.max(80, groupScore);
           reason = '부분 일치';
         }
-        // 3. 색상 일치
-        else {
+        // 4. 색상/유사도 — 그룹 거부 시 제외
+        else if (groupScore > 0) {
           const returnColor = extractColorFromOption(returnOptionName);
           const productColor = extractColorFromOption(productOptionName);
           
           if (returnColor && productColor && returnColor === productColor) {
-            score = 60;
+            score = Math.max(60, groupScore);
             reason = '색상 일치';
-          }
-          // 4. 유사도 계산
-          else {
+          } else {
             const similarity = stringSimilarity(returnOptionName, productOptionName);
-            score = Math.round(similarity * 50); // 0-50점
-            reason = `유사도 ${similarity.toFixed(2)}`;
+            score = Math.max(Math.round(similarity * 50), groupScore);
+            reason = `그룹 ${groupScore}점`;
           }
+        } else {
+          score = 0;
+          reason = '그룹 매칭 거부(버전/사이즈)';
         }
 
         return { product, score, reason };
@@ -2700,17 +2718,6 @@ export default function Home() {
         }
       }
       
-      return null;
-    };
-
-    // 옵션에서 사이즈 추출 (M, L, XL, S, 1, 2, 3 등) - 블랙,M vs 블랙,XL 오매칭 방지
-    const extractSizeFromOption = (optionText: string): string | null => {
-      const lower = optionText.toLowerCase().replace(/\s/g, '');
-      const sizePatterns = [/\b(xxl|xl|l|m|s)\b/, /\b(\d+)(?:기본|숏|롱)?\b/];
-      for (const re of sizePatterns) {
-        const m = lower.match(re);
-        if (m) return m[1];
-      }
       return null;
     };
 
@@ -3497,7 +3504,7 @@ export default function Home() {
           ? doubleCheckBarcodeWithOption(matched, storedProducts)
           : matched;
       });
-      // 6808 전용: 반품 원본에 6808이 있고(상품명/상품코드), 현재 바코드가 6808 상품 것일 때만 옵션 M 보정 (2628 등 오매칭 건 건드리지 않음)
+      // 6808 전용: 옵션 점수(기본 버전=양기모 + 사이즈 게이트)로 재선택. 첫 M 강제 금지.
       const has6808 = (s: string) => (s || '').trim().includes('6808');
       const products6808List = storedProducts.filter(p =>
         (p.optionName || '').trim() && (has6808(p.purchaseName || '') || has6808(p.productName || ''))
@@ -3508,12 +3515,16 @@ export default function Home() {
         if (!item.barcode || item.barcode === '-' || !barcodes6808.has(item.barcode)) return item;
         const returnOpt = (item.optionName || '').trim();
         if (!returnOpt) return item;
-        const wantM = /,m\s*$/i.test(returnOpt.replace(/\s/g, ''));
-        const sameSize = wantM
-          ? products6808List.find(p => /,m\s*$/i.test((p.optionName || '').replace(/\s/g, '')))
-          : null;
-        if (sameSize && sameSize.barcode !== item.barcode) {
-          return { ...item, barcode: sameSize.barcode, purchaseName: sameSize.purchaseName || sameSize.productName };
+        const picked = pickBestOptionCandidate(returnOpt, products6808List, {
+          minScore: 50,
+          productCodeHint: '6808'
+        });
+        if (picked && picked.candidate.barcode !== item.barcode) {
+          return {
+            ...item,
+            barcode: picked.candidate.barcode,
+            purchaseName: picked.candidate.purchaseName || picked.candidate.productName
+          };
         }
         return item;
       });

@@ -2,6 +2,8 @@
  * 옵션 매칭 유틸
  * - (~55), (~66), (~77) 제거
  * - 버전/색상/사이즈/기장 그룹별 파싱 후 그룹 기준 매칭
+ * - 문자 사이즈(S/M/L/XL/2XL) 하드 게이트
+ * - 2209/6808 기본 버전 룰
  */
 
 /** 매칭 시 무시할 괄호 패턴: (~55), (~66), (~77) */
@@ -17,38 +19,193 @@ export interface OptionGroups {
   colors: string[];
   sizes: string[];
   lengths: string[];
+  letterSizes: string[];
 }
 
 const VERSION_KEYWORDS = [
   '코듀ver', '코듀로이ver', '벨벳코듀로이ver', '니트지ver', '[없음]',
-  '헤라니트', '요요융기모프릴스커트', '돌돌이원피스', '120셔츠ops', '유니벌ops'
+  '헤라니트', '요요융기모프릴스커트', '돌돌이원피스', '120셔츠ops', '유니벌ops',
+  '양기모', '융기모', '노기모', '양기모ver', '융기모ver', '노기모ver'
 ];
 
 const COLOR_KEYWORDS = [
   '크림아이보리', '아이보리', '브라운', '블랙', '베이지', '그레이', '핑크', '밤색', '오트밀', '차콜',
   '네이비', '화이트', '레드', '블루', '그린', '옐로우', '퍼플', '오렌지', '카멜', '민트', '소라', '곤색',
-  '연두', '다크그레이', '연핑크', '회색', '검정', '아쿠아블루', '메란지', '멜란지', '라이트민트', '연겨자', '샌드', '타우프', '로즈', '라벤더', '코랄', '터콰이즈', '버건디', '마린', '올리브', '인디고', '골드', '실버'
+  '연두', '다크그레이', '연핑크', '회색', '검정', '아쿠아블루', '메란지', '멜란지', '라이트민트', '연겨자', '샌드', '타우프', '로즈', '라벤더', '코랄', '터콰이즈', '버건디', '마린', '올리브', '인디고', '골드', '실버',
+  '차콜그레이', '연그레이', '네이비그린'
 ];
 
 const LENGTH_KEYWORDS = ['기본', '숏', '롱', '미니', '맥시', '기장'];
 
 /**
+ * 상품코드별 기본 버전 (반품 옵션에 버전이 없을 때만 적용)
+ * - 2209: 융기모
+ * - 6808: 양기모
+ */
+export const DEFAULT_VERSION_BY_PRODUCT_CODE: Record<string, string> = {
+  '2209': '융기모',
+  '6808': '양기모'
+};
+
+/** 문자 사이즈 정규화: xxl → 2xl */
+export function normalizeLetterSize(size: string | null | undefined): string | null {
+  if (!size) return null;
+  const s = size.toLowerCase().replace(/\s/g, '');
+  if (s === 'xxl' || s === '2xl') return '2xl';
+  if (s === 'xl' || s === 'l' || s === 'm' || s === 's') return s;
+  return null;
+}
+
+/**
+ * 옵션에서 문자 사이즈 추출 (2XL을 XL보다 먼저 인식)
+ * "양기모,블랙,2XL" / "블랙,XL" / "차콜,M"
+ */
+export function extractLetterSize(optionText: string): string | null {
+  if (!optionText) return null;
+  const parts = optionText
+    .toLowerCase()
+    .replace(/\s/g, '')
+    .split(/[,\/\-]+/)
+    .map((p) => p.replace(/\.+$/, ''))
+    .filter(Boolean);
+
+  for (const part of parts) {
+    // 토큰 전체가 사이즈인 경우만 (2xl이 xl에 부분일치하지 않도록)
+    if (part === '2xl' || part === 'xxl') return '2xl';
+    if (part === 'xl') return 'xl';
+    if (part === 'l') return 'l';
+    if (part === 'm') return 'm';
+    if (part === 's') return 's';
+  }
+
+  // 끝에 붙은 형태: "...블랙2xl" 등은 드묾 — 콤마 구분 옵션 위주
+  const trailing = optionText.toLowerCase().replace(/\s/g, '').match(/(?:^|[,\/\-])(2xl|xxl|xl|l|m|s)(?:$|[,\/\-\.])/);
+  return trailing ? normalizeLetterSize(trailing[1]) : null;
+}
+
+export function letterSizesConflict(a: string | null, b: string | null): boolean {
+  const na = normalizeLetterSize(a);
+  const nb = normalizeLetterSize(b);
+  if (!na || !nb) return false;
+  return na !== nb;
+}
+
+/** 버전 문자열 정규화: "양기모ver." → "양기모" */
+export function normalizeVersionToken(version: string): string {
+  return (version || '')
+    .toLowerCase()
+    .replace(/\.+$/g, '')
+    .replace(/\s+/g, '')
+    .replace(/ver$/i, '')
+    .trim();
+}
+
+export function versionsCompatible(returnVersions: string[], productVersions: string[]): boolean {
+  if (returnVersions.length === 0) return true;
+  if (productVersions.length === 0) return false;
+  const pSet = new Set(productVersions.map(normalizeVersionToken));
+  return returnVersions.some((rv) => {
+    const n = normalizeVersionToken(rv);
+    if (!n) return false;
+    for (const pv of pSet) {
+      if (!pv) continue;
+      if (pv === n || pv.includes(n) || n.includes(pv)) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * 상품코드/상품명/사입명/옵션에서 2209·6808 계열 코드 추출
+ */
+export function detectSpecialProductCode(...hints: Array<string | undefined | null>): string | null {
+  const joined = hints.filter(Boolean).join(' ').toLowerCase();
+  if (!joined) return null;
+  if (/(^|[^0-9])2209([^0-9]|$)/.test(joined) || joined.includes('2209')) {
+    // 더 구체적으로: 2209가 독립 코드로 등장
+    if (/\b2209\b/.test(joined) || joined.includes('2209')) return '2209';
+  }
+  if (joined.includes('6808')) return '6808';
+  return null;
+}
+
+/**
+ * 반품 옵션에 버전이 없을 때 상품코드별 기본 버전을 주입한 유효 버전 목록
+ */
+export function resolveEffectiveVersions(
+  option: string,
+  context?: { productCode?: string; productName?: string; purchaseName?: string }
+): string[] {
+  const groups = parseOptionGroups(option);
+  if (groups.versions.length > 0) {
+    return groups.versions;
+  }
+
+  const code =
+    detectSpecialProductCode(
+      context?.productCode,
+      context?.productName,
+      context?.purchaseName,
+      option
+    ) || null;
+
+  if (code && DEFAULT_VERSION_BY_PRODUCT_CODE[code]) {
+    return [DEFAULT_VERSION_BY_PRODUCT_CODE[code]];
+  }
+  return [];
+}
+
+/**
+ * 상품 옵션이 기본 버전 룰과 맞는지 (반품에 버전 없을 때)
+ * - 2209 기본 융기모: 상품 옵션에 융기모 포함, 다른 명시적 버전(코듀 등)만 있으면 불가
+ * - 6808 기본 양기모: 상품 옵션에 양기모 포함(또는 버전 토큰이 양기모만)
+ */
+export function productSatisfiesDefaultVersion(
+  productOption: string,
+  productCode: string | null
+): boolean {
+  if (!productCode || !DEFAULT_VERSION_BY_PRODUCT_CODE[productCode]) return true;
+  const defaultVer = DEFAULT_VERSION_BY_PRODUCT_CODE[productCode];
+  const pVersions = parseOptionGroups(productOption).versions.map(normalizeVersionToken);
+  const def = normalizeVersionToken(defaultVer);
+
+  // 상품에 버전이 명시돼 있으면 기본 버전과 호환돼야 함
+  if (pVersions.length > 0) {
+    return pVersions.some((pv) => pv === def || pv.includes(def) || def.includes(pv));
+  }
+
+  // 버전 토큰이 파싱되지 않아도 문자열에 기본 버전 키워드가 있으면 통과
+  const lower = (productOption || '').toLowerCase().replace(/\s/g, '');
+  return lower.includes(def);
+}
+
+/**
  * 옵션 문자열을 버전/색상/사이즈/기장 그룹으로 파싱
  */
 export function parseOptionGroups(option: string): OptionGroups {
-  const result: OptionGroups = { versions: [], colors: [], sizes: [], lengths: [] };
+  const result: OptionGroups = { versions: [], colors: [], sizes: [], lengths: [], letterSizes: [] };
   if (!option || typeof option !== 'string') return result;
 
   const normalized = normalizeOptionForMatching(option);
   const lower = normalized.toLowerCase();
-  const parts = normalized.split(/[,/\-\s]+/).map(p => p.trim()).filter(Boolean);
+  const parts = normalized.split(/[,/\-\s]+/).map(p => p.trim().replace(/\.+$/, '')).filter(Boolean);
 
   for (const part of parts) {
     const p = part.toLowerCase();
     if (!p) continue;
 
-    // 버전 (코듀ver, [없음], *ver, *ops 등)
-    if (/ver\s*$|ops\s*$|^\[없음\]$/i.test(p) || VERSION_KEYWORDS.some(v => p.includes(v.toLowerCase()))) {
+    // 문자 사이즈 (2xl을 xl보다 먼저)
+    if (p === '2xl' || p === 'xxl' || p === 'xl' || p === 'l' || p === 'm' || p === 's') {
+      const letter = normalizeLetterSize(p);
+      if (letter && !result.letterSizes.includes(letter)) result.letterSizes.push(letter);
+      continue;
+    }
+
+    // 버전 (코듀ver, [없음], *ver, *ops, 양기모/융기모/노기모 등)
+    if (
+      /ver\s*$|ops\s*$|^\[없음\]$/i.test(p) ||
+      VERSION_KEYWORDS.some(v => p.includes(v.toLowerCase()))
+    ) {
       const ver = part.trim();
       if (ver && !result.versions.includes(ver)) result.versions.push(ver);
       continue;
@@ -103,24 +260,89 @@ export function parseOptionGroups(option: string): OptionGroups {
     }
   }
 
+  // 문자 사이즈 보강
+  const letter = extractLetterSize(normalized);
+  if (letter && !result.letterSizes.includes(letter)) result.letterSizes.push(letter);
+
   return result;
 }
 
-/**
- * 그룹 기준 옵션 매칭 점수 (0~100)
- * - 각 그룹별로 반품 옵션 값이 상품 옵션 그룹에 있으면 가산
- */
 /** 버전 키워드 중 '코듀'(코듀로이) 계열 여부 */
 function hasCoduyVersion(versions: string[]): boolean {
   return versions.some(v => /코듀|코듀로이/i.test(v));
 }
 
-export function optionMatchScoreByGroups(returnOption: string, productOption: string): number {
+export interface OptionMatchContext {
+  productCode?: string;
+  productName?: string;
+  purchaseName?: string;
+}
+
+/**
+ * 그룹 기준 옵션 매칭 점수 (0~100)
+ * - 문자 사이즈 불일치 시 0
+ * - 2209/6808: 버전 없으면 기본 버전 적용 후 상품 버전과 비교
+ */
+export function optionMatchScoreByGroups(
+  returnOption: string,
+  productOption: string,
+  context?: OptionMatchContext
+): number {
   const r = parseOptionGroups(returnOption);
   const p = parseOptionGroups(productOption);
 
+  // 문자 사이즈 하드 게이트 (XL vs 2XL 등)
+  const returnLetter = r.letterSizes[0] || extractLetterSize(returnOption);
+  const productLetter = p.letterSizes[0] || extractLetterSize(productOption);
+  if (letterSizesConflict(returnLetter, productLetter)) {
+    return 0;
+  }
+
+  const code =
+    detectSpecialProductCode(
+      context?.productCode,
+      context?.productName,
+      context?.purchaseName,
+      returnOption,
+      productOption
+    );
+
+  // 반품 버전 유효값 (없으면 2209/6808 기본 버전 주입)
+  const effectiveReturnVersions =
+    r.versions.length > 0
+      ? r.versions
+      : resolveEffectiveVersions(returnOption, {
+          productCode: code || context?.productCode,
+          productName: context?.productName,
+          purchaseName: context?.purchaseName
+        });
+
+  // 기본 버전 룰이 적용된 경우, 상품이 그 기본 버전을 만족해야 함
+  const returnHadNoVersion = r.versions.length === 0;
+  if (returnHadNoVersion && code && DEFAULT_VERSION_BY_PRODUCT_CODE[code]) {
+    if (!productSatisfiesDefaultVersion(productOption, code)) {
+      return 0;
+    }
+  } else if (effectiveReturnVersions.length > 0) {
+    // 반품에 버전이 있거나 주입된 경우, 상품 버전과 호환 필수
+    const productVersions =
+      p.versions.length > 0
+        ? p.versions
+        : resolveEffectiveVersions(productOption, {
+            productCode: code || context?.productCode,
+            productName: context?.productName,
+            purchaseName: context?.purchaseName
+          });
+    if (!versionsCompatible(effectiveReturnVersions, productVersions)) {
+      // 코듀 계열 명시적 불일치는 기존과 같이 0
+      if (hasCoduyVersion(effectiveReturnVersions) || hasCoduyVersion(productVersions) || productVersions.length > 0) {
+        return 0;
+      }
+    }
+  }
+
   // 베이지2기본 ↔ 베이지2기본, 코듀ver베이지2기본 ↔ 코듀ver베이지2기본 만 매칭. 버전 불일치 시 0점.
-  const returnHasCoduy = hasCoduyVersion(r.versions);
+  const returnHasCoduy = hasCoduyVersion(effectiveReturnVersions.length ? effectiveReturnVersions : r.versions);
   const productHasCoduy = hasCoduyVersion(p.versions);
   if (returnHasCoduy !== productHasCoduy) {
     return 0;
@@ -129,15 +351,24 @@ export function optionMatchScoreByGroups(returnOption: string, productOption: st
   let matchedGroups = 0;
   let totalGroups = 0;
 
-  if (r.versions.length > 0 || p.versions.length > 0) {
+  const rVersionsForScore = effectiveReturnVersions;
+  if (rVersionsForScore.length > 0 || p.versions.length > 0) {
     totalGroups++;
-    const rSet = new Set(r.versions.map(v => v.toLowerCase()));
-    const pSet = new Set(p.versions.map(v => v.toLowerCase()));
-    const anyMatch = r.versions.some(rv => pSet.has(rv.toLowerCase())) || p.versions.some(pv => rSet.has(pv.toLowerCase()));
-    if (r.versions.length === 0 || p.versions.length === 0) {
-      if (r.versions.length === 0 && p.versions.length === 0) matchedGroups++;
-      else if (anyMatch) matchedGroups++;
-    } else if (anyMatch) matchedGroups++;
+    if (versionsCompatible(rVersionsForScore, p.versions.length > 0 ? p.versions : rVersionsForScore)) {
+      // 상품에 버전 파싱이 없어도 기본 버전 만족 시 통과
+      if (p.versions.length > 0 || (code && productSatisfiesDefaultVersion(productOption, code))) {
+        matchedGroups++;
+      } else if (rVersionsForScore.length === 0) {
+        matchedGroups++;
+      }
+    } else if (
+      returnHadNoVersion &&
+      code &&
+      DEFAULT_VERSION_BY_PRODUCT_CODE[code] &&
+      productSatisfiesDefaultVersion(productOption, code)
+    ) {
+      matchedGroups++;
+    }
   }
 
   if (r.colors.length > 0 || p.colors.length > 0) {
@@ -161,25 +392,95 @@ export function optionMatchScoreByGroups(returnOption: string, productOption: st
     if (lenMatch) matchedGroups++;
   }
 
+  // 문자 사이즈도 그룹으로 가산 (둘 다 있을 때만)
+  if (returnLetter && productLetter) {
+    totalGroups++;
+    if (!letterSizesConflict(returnLetter, productLetter)) matchedGroups++;
+  }
+
   if (totalGroups === 0) return 0;
   return Math.round((matchedGroups / totalGroups) * 100);
+}
+
+function isLetterSizePart(part: string): boolean {
+  return /^(2xl|xxl|xl|l|m|s)$/i.test((part || '').trim());
 }
 
 /**
  * 콤마(,) 기준으로 옵션을 파트(ver, 컬러, 사이즈)로 나누어 동일 인덱스 텍스트 매칭 점수 (0~100)
  * 6808 등 최종 바코드 선택 시 "가장 동일한 옵션" 고르기용
+ * - 사이즈 파트는 includes 금지 (xl ⊂ 2xl 오매칭 방지)
  */
 export function optionScoreByCommaParts(returnOption: string, productOption: string): number {
-  const r = (returnOption || '').split(',').map(p => p.trim().toLowerCase()).filter(Boolean);
-  const p = (productOption || '').split(',').map(p => p.trim().toLowerCase()).filter(Boolean);
+  const r = (returnOption || '').split(',').map(p => p.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean);
+  const p = (productOption || '').split(',').map(p => p.trim().toLowerCase().replace(/\.+$/, '')).filter(Boolean);
   if (r.length === 0 && p.length === 0) return 100;
   if (r.length === 0 || p.length === 0) return 0;
+
+  // 사이즈 하드 게이트
+  if (letterSizesConflict(extractLetterSize(returnOption), extractLetterSize(productOption))) {
+    return 0;
+  }
+
   let matched = 0;
   const maxLen = Math.max(r.length, p.length);
   for (let i = 0; i < maxLen; i++) {
     const rPart = r[i] ?? '';
     const pPart = p[i] ?? '';
-    if (rPart === pPart || (rPart && pPart && (rPart.includes(pPart) || pPart.includes(rPart)))) matched++;
+    if (!rPart && !pPart) {
+      matched++;
+      continue;
+    }
+    if (isLetterSizePart(rPart) || isLetterSizePart(pPart)) {
+      const rs = normalizeLetterSize(rPart);
+      const ps = normalizeLetterSize(pPart);
+      if (rs && ps && rs === ps) matched++;
+      continue;
+    }
+    if (rPart === pPart) {
+      matched++;
+      continue;
+    }
+    // 비사이즈만 부분일치 허용 (버전/색상 약칭)
+    if (rPart && pPart && (rPart.includes(pPart) || pPart.includes(rPart))) {
+      matched++;
+    }
   }
   return Math.round((matched / maxLen) * 100);
+}
+
+/**
+ * 후보 중 옵션 점수로 1건 선택. 임계값 미달이면 null (잘못된 첫 후보 폴백 금지)
+ */
+export function pickBestOptionCandidate<T extends {
+  optionName?: string;
+  customProductCode?: string;
+  productName?: string;
+  purchaseName?: string;
+  barcode?: string;
+}>(
+  returnOption: string,
+  candidates: T[],
+  options?: {
+    minScore?: number;
+    productCodeHint?: string;
+  }
+): { candidate: T; score: number } | null {
+  if (!candidates.length) return null;
+  const minScore = options?.minScore ?? 50;
+  const scored = candidates.map((candidate) => {
+    const opt = (candidate.optionName || '').trim();
+    const score = returnOption
+      ? optionMatchScoreByGroups(returnOption, opt, {
+          productCode: options?.productCodeHint || candidate.customProductCode,
+          productName: candidate.productName,
+          purchaseName: candidate.purchaseName
+        })
+      : 0;
+    return { candidate, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  if (!best || best.score < minScore) return null;
+  return best;
 }
