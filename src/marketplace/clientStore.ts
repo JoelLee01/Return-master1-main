@@ -71,18 +71,40 @@ export function appendSyncHistory(records: any[]) {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
 }
 
-export async function marketplaceApi<T>(path: string, body?: unknown): Promise<T> {
+let csrfToken = '';
+
+export function clearLegacyCredentialStorage() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(CRED_KEY);
+}
+
+export function setCsrfToken(token: string) {
+  csrfToken = token;
+}
+
+function authHeaders(json = true): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Returnmaster-Request': '1',
+  };
+  if (json) headers['Content-Type'] = 'application/json';
+  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
+  return headers;
+}
+
+export async function marketplaceApi<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
   const response = await fetch(path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Returnmaster-Request': '1',
-    },
-    body: JSON.stringify(body || {}),
+    method,
+    credentials: 'include',
+    headers: authHeaders(method !== 'GET'),
+    body: method === 'GET' ? undefined : JSON.stringify(body || {}),
   });
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(json?.error || '요청에 실패했습니다.');
   }
   return json as T;
+}
+
+export async function marketplaceGet<T>(path: string): Promise<T> {
+  return marketplaceApi<T>(path, undefined, 'GET');
 }

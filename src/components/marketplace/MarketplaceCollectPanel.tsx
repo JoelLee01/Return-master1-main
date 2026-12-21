@@ -1,15 +1,16 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ProductInfo, ReturnItem } from '@/types/returns';
 import { applyCollectedReturns, applySyncedProducts } from '@/marketplace/applyCollectedReturns';
 import {
   appendSyncHistory,
-  encryptedMap,
   loadConnectionStates,
   loadSyncHistory,
   marketplaceApi,
+  marketplaceGet,
   saveConnectionState,
+  setCsrfToken,
 } from '@/marketplace/clientStore';
 import { MarketplaceId, NormalizedProduct, NormalizedReturn, SyncRunResult } from '@/marketplace/types';
 
@@ -42,6 +43,12 @@ export default function MarketplaceCollectPanel({
 
   const history = useMemo(() => loadSyncHistory().slice(0, 5), [historyTick, summary]);
 
+  useEffect(() => {
+    marketplaceGet<{ csrf: string }>('/api/marketplace/session/')
+      .then((session) => setCsrfToken(session.csrf))
+      .catch(() => setCsrfToken(''));
+  }, []);
+
   const runCollect = async (marketplaces?: MarketplaceId[]) => {
     if (running) return;
     setRunning(true);
@@ -56,7 +63,6 @@ export default function MarketplaceCollectPanel({
     try {
       const run = await marketplaceApi<SyncRunResult>('/api/marketplace/sync/', {
         marketplaces: targets,
-        credentials: encryptedMap(),
         lookbackDays: 7,
       });
 
@@ -129,8 +135,7 @@ export default function MarketplaceCollectPanel({
     setRunning(true);
     setProgress({ sellmate: '동기화 중' });
     try {
-      const encrypted = encryptedMap().sellmate;
-      const run = await marketplaceApi<SyncRunResult>('/api/marketplace/sellmate-sync/', { encrypted });
+      const run = await marketplaceApi<SyncRunResult>('/api/marketplace/sellmate-sync/', {});
       const result = run.marketplaces[0];
       const productsIn = (result?.products || []) as NormalizedProduct[];
       const applied = applySyncedProducts(products, productsIn);

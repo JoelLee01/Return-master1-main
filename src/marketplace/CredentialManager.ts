@@ -11,11 +11,11 @@ function resolveKey(): Buffer {
   return createHash('sha256').update(raw.trim()).digest();
 }
 
-export function encryptCredentials(credentials: MarketplaceCredentials): EncryptedPayload {
+export function encryptJson(value: unknown): EncryptedPayload {
   const key = resolveKey();
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGO, key, iv);
-  const plaintext = Buffer.from(JSON.stringify(credentials), 'utf8');
+  const plaintext = Buffer.from(JSON.stringify(value), 'utf8');
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const tag = cipher.getAuthTag();
   return {
@@ -26,7 +26,7 @@ export function encryptCredentials(credentials: MarketplaceCredentials): Encrypt
   };
 }
 
-export function decryptCredentials(payload: EncryptedPayload): MarketplaceCredentials {
+export function decryptJson<T>(payload: EncryptedPayload): T {
   if (!payload || payload.v !== 1) {
     throw new Error('인증정보 형식이 올바르지 않습니다.');
   }
@@ -37,7 +37,15 @@ export function decryptCredentials(payload: EncryptedPayload): MarketplaceCreden
     decipher.update(Buffer.from(payload.ciphertext, 'base64')),
     decipher.final(),
   ]);
-  return JSON.parse(decrypted.toString('utf8')) as MarketplaceCredentials;
+  return JSON.parse(decrypted.toString('utf8')) as T;
+}
+
+export function encryptCredentials(credentials: MarketplaceCredentials): EncryptedPayload {
+  return encryptJson(credentials);
+}
+
+export function decryptCredentials(payload: EncryptedPayload): MarketplaceCredentials {
+  return decryptJson<MarketplaceCredentials>(payload);
 }
 
 export function maskCredentials(

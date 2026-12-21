@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { decryptCredentials } from '@/marketplace/CredentialManager';
 import { getConnector } from '@/marketplace/connectors';
+import { readCredentialVault, requireMarketplaceSession, vaultCredentials } from '@/marketplace/operatorSession';
 import {
   marketplaceOptions,
   rejectUnsafeMarketplaceRequest,
   withMarketplaceCors,
 } from '@/marketplace/requestGuard';
-import { EncryptedPayload, MarketplaceId } from '@/marketplace/types';
+import { MarketplaceId } from '@/marketplace/types';
 
 export async function OPTIONS(request: NextRequest) {
   return marketplaceOptions(request);
@@ -15,19 +15,24 @@ export async function OPTIONS(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const blocked = rejectUnsafeMarketplaceRequest(request);
   if (blocked) return blocked;
+  const auth = requireMarketplaceSession(request, { csrf: true });
+  if ('response' in auth) return withMarketplaceCors(request, auth.response);
 
   try {
     const body = await request.json();
     const marketplace = body?.marketplace as MarketplaceId;
-    const encrypted = body?.encrypted as EncryptedPayload;
-    if (!marketplace || !encrypted) {
+    if (!marketplace) {
+      return withMarketplaceCors(request, NextResponse.json({ error: '판매처가 필요합니다.' }, { status: 400 }));
+    }
+
+    const credentials = vaultCredentials(readCredentialVault(request), marketplace);
+    if (!credentials) {
       return withMarketplaceCors(
         request,
-        NextResponse.json({ error: '판매처와 암호화된 인증정보가 필요합니다.' }, { status: 400 })
+        NextResponse.json({ error: '저장된 인증정보가 없습니다.' }, { status: 400 })
       );
     }
 
-    const credentials = decryptCredentials(encrypted);
     const result = await getConnector(marketplace).testConnection(credentials);
     return withMarketplaceCors(request, NextResponse.json({
       marketplace,

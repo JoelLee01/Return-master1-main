@@ -41,8 +41,8 @@ function corsHeaders(origin: string): HeadersInit {
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Credentials': 'true',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Returnmaster-Request',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Returnmaster-Request, X-CSRF-Token',
     Vary: 'Origin',
   };
 }
@@ -53,6 +53,17 @@ export function marketplaceOptions(request: NextRequest): NextResponse {
     return NextResponse.json({ error: '허용되지 않은 요청 출처입니다.' }, { status: 403 });
   }
   return new NextResponse(null, { status: 204, headers: corsHeaders(origin) });
+}
+
+export function rejectUnsafeMarketplaceRead(request: NextRequest): NextResponse | null {
+  const origin = resolveAllowedOrigin(request);
+  if (!origin) {
+    return NextResponse.json({ error: '허용되지 않은 요청 출처입니다.' }, { status: 403 });
+  }
+  if (request.headers.get(REQUEST_HEADER) !== '1') {
+    return NextResponse.json({ error: '요청 확인 값이 없습니다.' }, { status: 403 });
+  }
+  return null;
 }
 
 export function rejectUnsafeMarketplaceRequest(request: NextRequest): NextResponse | null {

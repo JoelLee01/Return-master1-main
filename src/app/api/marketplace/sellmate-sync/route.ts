@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readCredentialVault, requireMarketplaceSession } from '@/marketplace/operatorSession';
 import {
   marketplaceOptions,
   rejectUnsafeMarketplaceRequest,
@@ -6,7 +7,6 @@ import {
 } from '@/marketplace/requestGuard';
 import { syncSellmateProducts } from '@/marketplace/SyncManager';
 import { toHistoryRecords } from '@/marketplace/SyncHistoryManager';
-import { EncryptedPayload } from '@/marketplace/types';
 
 export async function OPTIONS(request: NextRequest) {
   return marketplaceOptions(request);
@@ -15,11 +15,12 @@ export async function OPTIONS(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const blocked = rejectUnsafeMarketplaceRequest(request);
   if (blocked) return blocked;
+  const auth = requireMarketplaceSession(request, { csrf: true });
+  if ('response' in auth) return withMarketplaceCors(request, auth.response);
 
   try {
-    const body = await request.json();
-    const encrypted = body?.encrypted as EncryptedPayload | undefined;
-    const run = await syncSellmateProducts(encrypted);
+    const vault = readCredentialVault(request);
+    const run = await syncSellmateProducts(vault.sellmate);
     return withMarketplaceCors(request, NextResponse.json({
       ...run,
       history: toHistoryRecords(run),
