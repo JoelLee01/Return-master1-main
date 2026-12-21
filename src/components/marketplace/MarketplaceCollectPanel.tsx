@@ -1,18 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ProductInfo, ReturnItem } from '@/types/returns';
 import { applyCollectedReturns, applySyncedProducts } from '@/marketplace/applyCollectedReturns';
 import {
   appendSyncHistory,
+  checkAgentHealth,
   loadConnectionStates,
   loadSyncHistory,
   marketplaceApi,
-  marketplaceGet,
   saveConnectionState,
-  setCsrfToken,
 } from '@/marketplace/clientStore';
 import { MarketplaceId, NormalizedProduct, NormalizedReturn, SyncRunResult } from '@/marketplace/types';
+import AgentStatusBanner from './AgentStatusBanner';
 
 const RETURN_MARKETS: { id: MarketplaceId; label: string }[] = [
   { id: 'smartstore', label: '스마트스토어' },
@@ -43,14 +43,13 @@ export default function MarketplaceCollectPanel({
 
   const history = useMemo(() => loadSyncHistory().slice(0, 5), [historyTick, summary]);
 
-  useEffect(() => {
-    marketplaceGet<{ csrf: string }>('/api/marketplace/session/')
-      .then((session) => setCsrfToken(session.csrf))
-      .catch(() => setCsrfToken(''));
-  }, []);
-
   const runCollect = async (marketplaces?: MarketplaceId[]) => {
     if (running) return;
+    const health = await checkAgentHealth();
+    if (!health.ok) {
+      setSummary(health.message || '로컬 프로그램이 실행되지 않았습니다.');
+      return;
+    }
     setRunning(true);
     const targets = marketplaces || RETURN_MARKETS.map((item) => item.id);
     const nextProgress: Record<string, string> = {};
@@ -61,7 +60,7 @@ export default function MarketplaceCollectPanel({
     setSummary('반품 수집을 시작했습니다.');
 
     try {
-      const run = await marketplaceApi<SyncRunResult>('/api/marketplace/sync/', {
+      const run = await marketplaceApi<SyncRunResult>('/sync', {
         marketplaces: targets,
         lookbackDays: 7,
       });
@@ -132,10 +131,15 @@ export default function MarketplaceCollectPanel({
 
   const syncSellmate = async () => {
     if (running) return;
+    const health = await checkAgentHealth();
+    if (!health.ok) {
+      setSummary(health.message || '로컬 프로그램이 실행되지 않았습니다.');
+      return;
+    }
     setRunning(true);
     setProgress({ sellmate: '동기화 중' });
     try {
-      const run = await marketplaceApi<SyncRunResult>('/api/marketplace/sellmate-sync/', {});
+      const run = await marketplaceApi<SyncRunResult>('/sellmate-sync', {});
       const result = run.marketplaces[0];
       const productsIn = (result?.products || []) as NormalizedProduct[];
       const applied = applySyncedProducts(products, productsIn);
@@ -168,11 +172,14 @@ export default function MarketplaceCollectPanel({
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
           <h2 className="text-lg font-semibold">외부 반품 수집</h2>
-          <p className="text-sm text-gray-600">필요할 때 버튼을 눌러 수집합니다. 수집 중에도 기존 화면은 사용할 수 있습니다.</p>
+          <p className="text-sm text-gray-600">필요할 때 버튼을 눌러 이 PC의 로컬 프로그램으로 수집합니다. 수집 중에도 기존 화면은 사용할 수 있습니다.</p>
         </div>
         <a className="text-sm text-blue-600 underline" href="/marketplace/">
           연동 설정
         </a>
+      </div>
+      <div className="mb-3">
+        <AgentStatusBanner />
       </div>
       <div className="flex flex-wrap gap-2 mb-3">
         <button className="rounded bg-blue-600 px-3 py-2 text-white text-sm" onClick={() => runCollect()} disabled={running}>
