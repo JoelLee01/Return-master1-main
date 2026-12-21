@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { fetchJsonWithRetry, MarketplaceHttpError, classifyHttpStatus, redactSecrets } from '../http';
+import { fetchJsonWithRetry, MarketplaceHttpError, classifyHttpStatus, paceApiCall, redactSecrets } from '../http';
 import { normalizeSmartstoreReturn } from '../DataNormalizer';
 import {
   CollectResult,
@@ -38,6 +38,7 @@ async function issueToken(credentials: MarketplaceCredentials): Promise<string> 
     type: 'SELF',
   });
 
+  await paceApiCall('smartstore-token', 550);
   const { status, body: json } = await fetchJsonWithRetry(TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -55,12 +56,14 @@ async function issueToken(credentials: MarketplaceCredentials): Promise<string> 
 }
 
 async function authorizedGet(token: string, path: string) {
+  await paceApiCall('smartstore-list', 550);
   return fetchJsonWithRetry(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
 }
 
 async function authorizedPost(token: string, path: string, payload: unknown) {
+  await paceApiCall('smartstore-query', 550);
   return fetchJsonWithRetry(`${API_BASE}${path}`, {
     method: 'POST',
     headers: {
@@ -78,7 +81,8 @@ function isoHoursAgo(hours: number): string {
 async function collectChangedIds(token: string, lookbackDays: number): Promise<string[]> {
   const ids = new Set<string>();
   const windows = Math.max(1, lookbackDays);
-  const types = ['CLAIM_REQUESTED', 'COLLECT_DONE'];
+  // COLLECT_DONE은 반품에 적용되지 않는다. 철회·완료 상태를 다시 조회한다.
+  const types = ['CLAIM_REQUESTED', 'CLAIM_REJECTED', 'CLAIM_COMPLETED'];
 
   for (let day = 0; day < windows; day++) {
     const from = isoHoursAgo((day + 1) * 24);

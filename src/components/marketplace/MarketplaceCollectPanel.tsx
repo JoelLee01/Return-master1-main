@@ -38,6 +38,7 @@ export default function MarketplaceCollectPanel({
   const [progress, setProgress] = useState<Record<string, string>>({});
   const [summary, setSummary] = useState<string>('');
   const [historyTick, setHistoryTick] = useState(0);
+  const [reviewItems, setReviewItems] = useState<Array<{ orderNumber: string; productName: string; reason: string }>>([]);
 
   const history = useMemo(() => loadSyncHistory().slice(0, 5), [historyTick, summary]);
 
@@ -79,6 +80,11 @@ export default function MarketplaceCollectPanel({
       setProgress(progressAfter);
 
       const applied = applyCollectedReturns(pendingReturns, completedReturns, collected);
+      setReviewItems(applied.reviewItems.map((item) => ({
+        orderNumber: item.orderNumber,
+        productName: item.productName,
+        reason: item.reason,
+      })));
       appendSyncHistory(
         run.history?.map((record: any) => ({
           ...record,
@@ -91,6 +97,7 @@ export default function MarketplaceCollectPanel({
         `신규 등록 ${applied.newCount}건`,
         `업데이트 ${applied.updatedCount}건`,
         `중복 제외 ${applied.duplicateCount}건`,
+        `검토 필요 ${applied.reviewCount}건`,
         `수집 실패 ${failed}개 판매처`,
         `총 소요 ${Math.round(run.elapsedMs / 100) / 10}초`,
         ...run.marketplaces.filter((item) => item.error).map((item) => `${item.marketplace}: ${item.error}`),
@@ -193,6 +200,15 @@ export default function MarketplaceCollectPanel({
         </ul>
       )}
       {summary && <div className="text-sm text-gray-800 mb-2">{summary}</div>}
+      {reviewItems.length > 0 && (
+        <ul className="text-sm text-amber-800 mb-2">
+          {reviewItems.map((item, index) => (
+            <li key={`${item.orderNumber}-${index}`}>
+              검토: {item.orderNumber} {item.productName} — {item.reason}
+            </li>
+          ))}
+        </ul>
+      )}
       {history.length > 0 && (
         <div className="text-xs text-gray-500">
           최근 수집 이력:{' '}

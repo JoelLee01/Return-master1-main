@@ -1,5 +1,5 @@
 import { createHmac } from 'crypto';
-import { fetchJsonWithRetry, MarketplaceHttpError, classifyHttpStatus, redactSecrets } from '../http';
+import { fetchJsonWithRetry, MarketplaceHttpError, classifyHttpStatus, paceApiCall, redactSecrets } from '../http';
 import { normalizeCoupangReturn } from '../DataNormalizer';
 import {
   CollectResult,
@@ -9,6 +9,23 @@ import {
 } from '../types';
 
 const HOST = 'https://api-gateway.coupang.com';
+const RETURN_STATUSES = ['RU', 'UC', 'CC', 'PR'] as const;
+
+export function buildCoupangReturnQuery(options: {
+  createdAtFrom: string;
+  createdAtTo: string;
+  status: string;
+  nextToken?: string;
+}): string {
+  const params = new URLSearchParams({
+    createdAtFrom: options.createdAtFrom,
+    createdAtTo: options.createdAtTo,
+    status: options.status,
+    maxPerPage: '50',
+  });
+  if (options.nextToken) params.set('nextToken', options.nextToken);
+  return params.toString();
+}
 
 function signedDate(date = new Date()): string {
   const yy = String(date.getUTCFullYear()).slice(-2);
@@ -33,6 +50,7 @@ function formatDay(date: Date): string {
 
 async function coupangGet(credentials: MarketplaceCredentials, path: string, query: string) {
   const url = `${HOST}${path}${query ? `?${query}` : ''}`;
+  await paceApiCall('coupang', 250);
   return fetchJsonWithRetry(url, {
     headers: {
       Authorization: authorization('GET', path, query, credentials.accessKey!.trim(), credentials.secretKey!.trim()),
@@ -51,7 +69,7 @@ export const CoupangConnector: MarketplaceConnector = {
       const vendorId = credentials.vendorId!.trim();
       const path = `/v2/providers/openapi/apis/api/v6/vendors/${vendorId}/returnRequests`;
       const today = formatDay(new Date());
-      const query = `createdAtFrom=${today}&createdAtTo=${today}&status=UC`;
+      const query = buildCoupangReturnQuery({ createdAtFrom: today, createdAtTo: today, status: 'UC' });
       const { status, body } = await coupangGet(credentials, path, query);
       if (status === 401) {
         return { status: 'auth_error', message: '쿠팡 인증에 실패했습니다.', permissionOk: false };
@@ -82,33 +100,35 @@ export const CoupangConnector: MarketplaceConnector = {
       to.setUTCDate(to.getUTCDate() - offset);
       const from = new Date(to);
       from.setUTCDate(from.getUTCDate() - Math.min(6, days - offset - 1));
-      let nextToken = '';
-      for (let page = 0; page < 30; page++) {
-        const params = new URLSearchParams({
-          createdAtFrom: formatDay(from),
-          createdAtTo: formatDay(to),
-          maxPerPage: '50',
-        });
-        if (nextToken) params.set('nextToken', nextToken);
-        const { status, body } = await coupangGet(credentials, path, params.toString());
-        if (status === 401 || status === 403) {
-          throw new MarketplaceHttpError('쿠팡 반품 조회 권한 또는 인증이 실패했습니다.', status, classifyHttpStatus(status));
-        }
-        if (status >= 400) {
-          result.failedCount += 1;
-          result.errors.push(redactSecrets(body?.message || '쿠팡 반품 목록 조회 실패'));
-          break;
-        }
-        const rows = Array.isArray(body?.data) ? body.data : [];
-        for (const receipt of rows) {
-          const items = Array.isArray(receipt.returnItems) ? receipt.returnItems : [{}];
-          for (const item of items) {
-            const normalized = normalizeCoupangReturn(receipt, item);
-            if (normalized) result.items.push(normalized);
+      for (const returnStatus of RETURN_STATUSES) {
+        let nextToken = '';
+        for (let page = 0; page < 30; page++) {
+          const query = buildCoupangReturnQuery({
+            createdAtFrom: formatDay(from),
+            createdAtTo: formatDay(to),
+            status: returnStatus,
+            nextToken,
+          });
+          const { status, body } = await coupangGet(credentials, path, query);
+          if (status === 401 || status === 403) {
+            throw new MarketplaceHttpError('쿠팡 반품 조회 권한 또는 인증이 실패했습니다.', status, classifyHttpStatus(status));
           }
+          if (status >= 400) {
+            result.failedCount += 1;
+            result.errors.push(redactSecrets(body?.message || '쿠팡 반품 목록 조회 실패'));
+            break;
+          }
+          const rows = Array.isArray(body?.data) ? body.data : [];
+          for (const receipt of rows) {
+            const items = Array.isArray(receipt.returnItems) ? receipt.returnItems : [{}];
+            for (const item of items) {
+              const normalized = normalizeCoupangReturn(receipt, item);
+              if (normalized) result.items.push(normalized);
+            }
+          }
+          nextToken = body?.nextToken || '';
+          if (!nextToken) break;
         }
-        nextToken = body?.nextToken || '';
-        if (!nextToken) break;
       }
     }
     return result;

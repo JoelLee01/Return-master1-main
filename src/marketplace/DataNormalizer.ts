@@ -145,8 +145,6 @@ export function marketplaceDuplicateKey(item: {
     item.claimId || '',
     item.productOrderNumber || '',
     item.orderNumber || '',
-    item.optionName || '',
-    String(item.quantity || 1),
   ].join('|');
 }
 

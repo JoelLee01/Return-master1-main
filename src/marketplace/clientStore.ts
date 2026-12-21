@@ -74,7 +74,10 @@ export function appendSyncHistory(records: any[]) {
 export async function marketplaceApi<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Returnmaster-Request': '1',
+    },
     body: JSON.stringify(body || {}),
   });
   const json = await response.json().catch(() => ({}));

@@ -54,7 +54,11 @@ export async function fetchJsonWithRetry(
       }
 
       if ((response.status === 429 || response.status >= 500) && attempt < retries) {
-        await sleep(400 * (attempt + 1));
+        const retryAfter = Number(response.headers.get('retry-after'));
+        const waitMs = response.status === 429
+          ? Math.max(1100, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0)
+          : 400 * (attempt + 1);
+        await sleep(waitMs);
         continue;
       }
 
@@ -73,6 +77,16 @@ export async function fetchJsonWithRetry(
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const lastCallAt = new Map<string, number>();
+
+export async function paceApiCall(bucket: string, minIntervalMs: number) {
+  const now = Date.now();
+  const previous = lastCallAt.get(bucket) || 0;
+  const waitMs = previous + minIntervalMs - now;
+  if (waitMs > 0) await sleep(waitMs);
+  lastCallAt.set(bucket, Date.now());
 }
 
 export function redactSecrets(value: string): string {
