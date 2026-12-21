@@ -7,7 +7,6 @@ import {
   marketplaceApi,
   marketplaceGet,
   saveConnectionState,
-  setCsrfToken,
 } from '@/marketplace/clientStore';
 import {
   ConnectionState,
@@ -15,6 +14,7 @@ import {
   MarketplaceCredentials,
   MarketplaceId,
 } from '@/marketplace/types';
+import AgentStatusBanner from './AgentStatusBanner';
 
 const LABELS: Record<MarketplaceId, string> = {
   sellmate: '셀메이트',
@@ -63,22 +63,13 @@ export default function MarketplaceSettings() {
   const [form, setForm] = useState<MarketplaceCredentials>(emptyForm());
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
-  const [password, setPassword] = useState('');
-  const [loggedIn, setLoggedIn] = useState(false);
-  const [role, setRole] = useState('');
 
   const refresh = async () => {
     setStates(loadConnectionStates());
     try {
-      const session = await marketplaceGet<{ authenticated: boolean; role: string; csrf: string }>('/api/marketplace/session/');
-      setCsrfToken(session.csrf);
-      setLoggedIn(true);
-      setRole(session.role);
-      const saved = await marketplaceGet<{ stored: Partial<Record<MarketplaceId, { masked: Record<string, string> }>> }>('/api/marketplace/credentials/');
+      const saved = await marketplaceGet<{ stored: Partial<Record<MarketplaceId, { masked: Record<string, string> }>> }>('/credentials');
       setStored(saved.stored || {});
     } catch {
-      setLoggedIn(false);
-      setRole('');
       setStored({});
     }
   };
@@ -87,36 +78,6 @@ export default function MarketplaceSettings() {
     clearLegacyCredentialStorage();
     refresh();
   }, []);
-
-  const login = async () => {
-    setBusy('login');
-    try {
-      const session = await marketplaceApi<{ role: string; csrf: string }>('/api/marketplace/session/', { password });
-      setCsrfToken(session.csrf);
-      setPassword('');
-      setMessage('로그인했습니다.');
-      await refresh();
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '로그인 실패');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const logout = async () => {
-    setBusy('logout');
-    try {
-      await marketplaceApi('/api/marketplace/session/', {}, 'DELETE');
-      setCsrfToken('');
-      setLoggedIn(false);
-      setStored({});
-      setMessage('로그아웃했습니다.');
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '로그아웃 실패');
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const cards = useMemo(() => (Object.keys(LABELS) as MarketplaceId[]), []);
 
@@ -129,7 +90,7 @@ export default function MarketplaceSettings() {
   const save = async (marketplace: MarketplaceId) => {
     setBusy(`save-${marketplace}`);
     try {
-      await marketplaceApi('/api/marketplace/credentials/', {
+      await marketplaceApi('/credentials', {
         marketplace,
         credentials: form,
       });
@@ -143,7 +104,7 @@ export default function MarketplaceSettings() {
       });
       setForm(emptyForm());
       setEditing(null);
-      setMessage(`${LABELS[marketplace]} 인증정보를 암호화해 저장했습니다.`);
+      setMessage(`${LABELS[marketplace]} 인증정보를 이 PC에 암호화해 저장했습니다.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '저장 실패');
     } finally {
@@ -162,7 +123,7 @@ export default function MarketplaceSettings() {
         status: ConnectionStatus;
         message: string;
         testedAt: string;
-      }>('/api/marketplace/test/', { marketplace });
+      }>('/test', { marketplace });
       saveConnectionState({
         marketplace,
         status: result.status,
@@ -191,7 +152,7 @@ export default function MarketplaceSettings() {
 
   const disconnect = async (marketplace: MarketplaceId) => {
     try {
-      await marketplaceApi('/api/marketplace/credentials/', { marketplace }, 'DELETE');
+      await marketplaceApi('/credentials', { marketplace }, 'DELETE');
       await refresh();
       setMessage(`${LABELS[marketplace]} 연결을 해제했습니다.`);
     } catch (error) {
@@ -204,32 +165,11 @@ export default function MarketplaceSettings() {
       <div>
         <h2 className="text-2xl font-bold">외부 서비스 연동 설정</h2>
         <p className="text-sm text-gray-600 mt-1">
-          로그인한 뒤에만 인증정보를 저장하고 조회할 수 있습니다. 입력 후에는 평문으로 다시 표시되지 않습니다.
+          판매처 인증정보는 이 PC의 로컬 프로그램에만 저장됩니다. 입력 후에는 평문으로 다시 표시되지 않습니다.
         </p>
       </div>
+      <AgentStatusBanner />
       {message && <div className="rounded bg-blue-50 text-blue-800 px-4 py-3 text-sm">{message}</div>}
-      <div className="rounded-lg border bg-white p-4 shadow-sm space-y-2">
-        {loggedIn ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm">로그인됨 · 권한 {role === 'marketplace' ? '수집' : '조회 전용'}</div>
-            <button className="rounded border px-3 py-2 text-sm" onClick={logout} disabled={busy !== null}>로그아웃</button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <input
-              className="rounded border px-3 py-2 text-sm"
-              type="password"
-              autoComplete="off"
-              placeholder="운영자 비밀번호"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-            <button className="rounded bg-blue-600 px-3 py-2 text-white text-sm" onClick={login} disabled={busy !== null}>
-              로그인
-            </button>
-          </div>
-        )}
-      </div>
       <div className="grid gap-4 md:grid-cols-2">
         {cards.map((marketplace) => {
           const state = states[marketplace];

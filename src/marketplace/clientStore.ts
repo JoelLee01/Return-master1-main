@@ -8,6 +8,7 @@ import {
 const CRED_KEY = 'marketplaceCredentials';
 const STATE_KEY = 'marketplaceConnectionState';
 const HISTORY_KEY = 'marketplaceSyncHistory';
+const AGENT_ORIGIN = 'http://127.0.0.1:17831';
 
 function readJson<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -71,31 +72,74 @@ export function appendSyncHistory(records: any[]) {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
 }
 
-let csrfToken = '';
+let agentToken = '';
 
 export function clearLegacyCredentialStorage() {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(CRED_KEY);
 }
 
-export function setCsrfToken(token: string) {
-  csrfToken = token;
+export function setCsrfToken(_token: string) {
+  // Local agent uses a bearer token kept in memory. CSRF header is no longer used.
 }
 
-function authHeaders(json = true): Record<string, string> {
-  const headers: Record<string, string> = {
-    'X-Returnmaster-Request': '1',
-  };
-  if (json) headers['Content-Type'] = 'application/json';
-  if (csrfToken) headers['X-CSRF-Token'] = csrfToken;
-  return headers;
+export interface AgentHealth {
+  ok: boolean;
+  version?: string;
+  message?: string;
+}
+
+export async function checkAgentHealth(): Promise<AgentHealth> {
+  try {
+    const response = await fetch(`${AGENT_ORIGIN}/health`, { method: 'GET' });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || !json?.ok) {
+      return { ok: false, message: '로컬 프로그램이 응답하지 않습니다.' };
+    }
+    return { ok: true, version: json.version };
+  } catch {
+    return {
+      ok: false,
+      message: '로컬 프로그램이 실행되지 않았습니다. 이 PC에서 로컬 에이전트를 실행한 뒤 다시 확인하세요.',
+    };
+  }
+}
+
+async function ensureAgentToken(): Promise<string> {
+  if (agentToken) return agentToken;
+  const health = await checkAgentHealth();
+  if (!health.ok) {
+    throw new Error(health.message || '로컬 프로그램이 실행되지 않았습니다.');
+  }
+  const response = await fetch(`${AGENT_ORIGIN}/session`, {
+    method: 'GET',
+    headers: { 'X-Returnmaster-Request': '1' },
+  });
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok || !json?.token) {
+    throw new Error(json?.error || '로컬 프로그램 연결에 실패했습니다.');
+  }
+  agentToken = json.token;
+  return agentToken;
+}
+
+function agentPath(path: string): string {
+  const normalized = path
+    .replace(/^\/api\/marketplace/, '')
+    .replace(/\/$/, '');
+  if (normalized === '/session') return '/session';
+  return normalized.startsWith('/') ? normalized : `/${normalized}`;
 }
 
 export async function marketplaceApi<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
-  const response = await fetch(path, {
+  const token = await ensureAgentToken();
+  const response = await fetch(`${AGENT_ORIGIN}${agentPath(path)}`, {
     method,
-    credentials: 'include',
-    headers: authHeaders(method !== 'GET'),
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+      'X-Returnmaster-Request': '1',
+    },
     body: method === 'GET' ? undefined : JSON.stringify(body || {}),
   });
   const json = await response.json().catch(() => ({}));
