@@ -52,15 +52,56 @@ const FIELDS: Record<MarketplaceId, { key: keyof MarketplaceCredentials; label: 
   ],
 };
 
-function emptyForm(): MarketplaceCredentials {
-  return {};
+function CredentialEditor({
+  marketplace,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  marketplace: MarketplaceId;
+  busy: boolean;
+  onSave: (credentials: MarketplaceCredentials) => void;
+  onCancel: () => void;
+}) {
+  const [form, setForm] = useState<MarketplaceCredentials>({});
+
+  return (
+    <div className="space-y-2">
+      {FIELDS[marketplace].map((field) => (
+        <label key={field.key} className="block text-sm">
+          <span className="text-gray-700">{field.label}</span>
+          <input
+            className="mt-1 w-full rounded border px-3 py-2"
+            type={field.secret ? 'password' : 'text'}
+            autoComplete="off"
+            value={String(form[field.key] || '')}
+            onChange={(event) => {
+              const value = event.target.value;
+              setForm((prev) => ({ ...prev, [field.key]: value }));
+            }}
+          />
+        </label>
+      ))}
+      <div className="flex gap-2 pt-2">
+        <button
+          className="rounded bg-blue-600 px-3 py-2 text-white text-sm"
+          onClick={() => onSave(form)}
+          disabled={busy}
+        >
+          저장
+        </button>
+        <button className="rounded border px-3 py-2 text-sm" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export default function MarketplaceSettings() {
   const [stored, setStored] = useState<Partial<Record<MarketplaceId, { masked: Record<string, string> }>>>({});
   const [states, setStates] = useState<Partial<Record<MarketplaceId, ConnectionState>>>({});
   const [editing, setEditing] = useState<MarketplaceId | null>(null);
-  const [form, setForm] = useState<MarketplaceCredentials>(emptyForm());
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState('');
 
@@ -83,16 +124,15 @@ export default function MarketplaceSettings() {
 
   const startEdit = (marketplace: MarketplaceId) => {
     setEditing(marketplace);
-    setForm(emptyForm());
     setMessage('');
   };
 
-  const save = async (marketplace: MarketplaceId) => {
+  const save = async (marketplace: MarketplaceId, credentials: MarketplaceCredentials) => {
     setBusy(`save-${marketplace}`);
     try {
       await marketplaceApi('/credentials', {
         marketplace,
-        credentials: form,
+        credentials,
       });
       await refresh();
       saveConnectionState({
@@ -102,7 +142,6 @@ export default function MarketplaceSettings() {
         lastSuccessSyncAt: states[marketplace]?.lastSuccessSyncAt,
         authError: false,
       });
-      setForm(emptyForm());
       setEditing(null);
       setMessage(`${LABELS[marketplace]} 인증정보를 이 PC에 암호화해 저장했습니다.`);
     } catch (error) {
@@ -197,32 +236,12 @@ export default function MarketplaceSettings() {
                 {state?.lastError && <div className="text-red-600">{state.lastError}</div>}
               </dl>
               {editing === marketplace ? (
-                <div className="space-y-2">
-                  {FIELDS[marketplace].map((field) => (
-                    <label key={field.key} className="block text-sm">
-                      <span className="text-gray-700">{field.label}</span>
-                      <input
-                        className="mt-1 w-full rounded border px-3 py-2"
-                        type={field.secret ? 'password' : 'text'}
-                        autoComplete="off"
-                        value={String(form[field.key] || '')}
-                        onChange={(event) => setForm((prev) => ({ ...prev, [field.key]: event.target.value }))}
-                      />
-                    </label>
-                  ))}
-                  <div className="flex gap-2 pt-2">
-                    <button
-                      className="rounded bg-blue-600 px-3 py-2 text-white text-sm"
-                      onClick={() => save(marketplace)}
-                      disabled={busy !== null}
-                    >
-                      저장
-                    </button>
-                    <button className="rounded border px-3 py-2 text-sm" onClick={() => setEditing(null)}>
-                      취소
-                    </button>
-                  </div>
-                </div>
+                <CredentialEditor
+                  marketplace={marketplace}
+                  busy={busy !== null}
+                  onSave={(credentials) => save(marketplace, credentials)}
+                  onCancel={() => setEditing(null)}
+                />
               ) : (
                 <div className="flex flex-wrap gap-2">
                   <button className="rounded border px-3 py-2 text-sm" onClick={() => startEdit(marketplace)}>
