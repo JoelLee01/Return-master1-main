@@ -1,12 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  // 정적 내보내기 설정 (배포용)
-  output: 'export',
+  // Marketplace API routes need a server runtime (credentials stay off the browser).
+  // Static export cannot host /api routes. Production deploy target is Vercel.
   trailingSlash: true,
   images: {
     unoptimized: true
   },
 };
 
-module.exports = nextConfig; 
+module.exports = nextConfig;
