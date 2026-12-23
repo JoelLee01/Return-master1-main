@@ -4653,7 +4653,8 @@ export default function Home() {
   const [trackingSearch, setTrackingSearch] = useState('');
   const [trackingSearchResult, setTrackingSearchResult] = useState<ReturnItem | null>(null);
   const [isTrackingNumberValid, setIsTrackingNumberValid] = useState<boolean | null>(null);
-  const [errorBlink, setErrorBlink] = useState(false);
+  const [receiveFlash, setReceiveFlash] = useState<'success' | 'error' | null>(null);
+  const receiveFlashTimer = useRef<number | null>(null);
   // 수거송장 입고 전용 로딩 — 전역 loading을 쓰지 않아 다른 버튼을 잠그지 않음
   const [isReceivingByTracking, setIsReceivingByTracking] = useState(false);
   const receivingByTrackingRef = useRef(false);
@@ -4661,14 +4662,32 @@ export default function Home() {
   const [isMutatingCompleted, setIsMutatingCompleted] = useState(false);
   const mutatingCompletedRef = useRef(false);
 
-  // 레드(오류) 알림 시 메인 전체 배경 한 번 블링크 (1.5초 유지)
-  useEffect(() => {
-    if (message && isTrackingNumberValid === false) {
-      setErrorBlink(true);
-      const t = setTimeout(() => setErrorBlink(false), 1600);
-      return () => clearTimeout(t);
+  // 수거송장 입고 결과를 화면 전체 배경 블링크로 알린다. 성공은 초록, 오류는 빨강.
+  const flashReceiveResult = (kind: 'success' | 'error') => {
+    if (receiveFlashTimer.current) {
+      window.clearTimeout(receiveFlashTimer.current);
     }
-  }, [message, isTrackingNumberValid]);
+    document.body.classList.remove('receive-flash-success', 'receive-flash-error');
+    setReceiveFlash(null);
+    window.requestAnimationFrame(() => {
+      document.body.classList.add(kind === 'success' ? 'receive-flash-success' : 'receive-flash-error');
+      setReceiveFlash(kind);
+      receiveFlashTimer.current = window.setTimeout(() => {
+        document.body.classList.remove('receive-flash-success', 'receive-flash-error');
+        setReceiveFlash(null);
+        receiveFlashTimer.current = null;
+      }, 1400);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (receiveFlashTimer.current) {
+        window.clearTimeout(receiveFlashTimer.current);
+      }
+      document.body.classList.remove('receive-flash-success', 'receive-flash-error');
+    };
+  }, []);
 
   // 수거송장번호 검색 이벤트 핸들러 개선 - Enter 키 입력 시 바로 입고 처리
   const handleTrackingKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -4679,6 +4698,8 @@ export default function Home() {
       }
       if (!trackingSearch.trim()) {
         setMessage('수거송장번호를 입력해주세요.');
+        setIsTrackingNumberValid(false);
+        flashReceiveResult('error');
         return;
       }
       
@@ -4693,6 +4714,8 @@ export default function Home() {
     const searchTerm = trackingSearch.trim();
     if (!searchTerm) {
       setMessage('수거송장번호를 입력해주세요.');
+      setIsTrackingNumberValid(false);
+      flashReceiveResult('error');
       return;
     }
 
@@ -4711,6 +4734,7 @@ export default function Home() {
     if (matchingItems.length === 0) {
       setMessage(`'${searchTerm}' 수거송장번호로 등록된 반품이 없습니다.`);
       setIsTrackingNumberValid(false);
+      flashReceiveResult('error');
       setTrackingSearch(''); // 입력 필드 초기화
       return;
     }
@@ -4790,6 +4814,7 @@ export default function Home() {
 
       // 2) 입고 성공 UI를 먼저 표시한 뒤 저장 (저장 실패해도 UI는 복구)
       setMessage(`'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다.`);
+      flashReceiveResult('success');
       setTrackingSearch('');
 
       // 3) 할당량 대응이 있는 저장 경로 사용 — raw setItem QuotaExceeded로 먹통 나지 않도록
@@ -4811,6 +4836,7 @@ export default function Home() {
     } catch (error) {
       console.error('수거송장번호 입고 처리 오류:', error);
       setIsTrackingNumberValid(false);
+      flashReceiveResult('error');
       setMessage(
         `입고 처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`
       );
@@ -5311,10 +5337,12 @@ export default function Home() {
 
   return (
     <main className="relative min-h-screen">
-      {/* 오류 시 메인 전체(비어 있는 부분 포함) 배경 블링크 1.5초 */}
-      {errorBlink && (
+      {/* 입고 결과를 화면 전체 배경으로 알림. 요소는 위에 그대로 둔다. */}
+      {receiveFlash && (
         <div
-          className="absolute inset-0 bg-red-200 pointer-events-none z-0 animate-error-blink-bg"
+          className={`fixed inset-0 pointer-events-none z-0 animate-receive-blink-bg ${
+            receiveFlash === 'success' ? 'bg-green-400' : 'bg-red-400'
+          }`}
           aria-hidden
         />
       )}
@@ -5377,21 +5405,23 @@ export default function Home() {
         />
 
         <label
-          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl px-3 py-4 text-white shadow-sm ${
-            isReturnDropActive ? 'bg-[#1d4ed8] ring-4 ring-blue-200' : 'bg-[#2563eb] hover:bg-[#1d4ed8]'
+          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed px-2 py-3 shadow-sm ${
+            isReturnDropActive
+              ? 'border-blue-500 bg-blue-100'
+              : 'border-blue-300 bg-[#eef5ff] hover:border-blue-400 hover:bg-[#e4efff]'
           }`}
           htmlFor="returnFile"
           onDragOver={handleReturnDragOver}
           onDragLeave={handleReturnDragLeave}
           onDrop={handleReturnDrop}
         >
-          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-            <path d="M12 16V5" />
-            <path d="m8 9 4-4 4 4" />
-            <path d="M5 19h14" />
+          <svg viewBox="0 0 24 24" className="h-6 w-6 text-blue-500" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+            <path d="M7 18a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6-1.5A3.8 3.8 0 0 1 18 18H7Z" />
+            <path d="M12 15V9" />
+            <path d="m9.5 11 2.5-2.5L14.5 11" />
           </svg>
-          <span className="text-sm font-semibold">반품 업로드</span>
-          <span className="text-[11px] font-medium text-blue-100">파일을 끌어다 놓기</span>
+          <span className="text-sm font-semibold text-slate-800">반품 업로드</span>
+          <span className="px-1 text-center text-[10px] font-medium leading-tight text-slate-500">파일을 놓거나 클릭</span>
           <input
             type="file"
             id="returnFile"
@@ -5521,15 +5551,15 @@ export default function Home() {
         <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <h2 className="text-lg font-semibold text-slate-800">입고완료 반품 목록</h2>
           {!isSearching && availableDates.length > 0 && (
-            <div className="flex items-center justify-center gap-2 text-slate-700">
+            <div className="flex items-center justify-center gap-3 text-slate-800">
               <button
-                className="flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-slate-100"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-4xl font-semibold leading-none hover:bg-slate-100"
                 onClick={() => handleDateNavigation('prev')}
                 aria-label="이전 날짜"
               >
                 ‹
               </button>
-              <div className="min-w-[7.5rem] text-center text-sm font-semibold">
+              <div className="min-w-[9.5rem] text-center text-2xl font-bold tracking-tight">
                 {currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
                   year: 'numeric',
                   month: '2-digit',
@@ -5537,7 +5567,7 @@ export default function Home() {
                 })}
               </div>
               <button
-                className="flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-slate-100"
+                className="flex h-12 w-12 items-center justify-center rounded-full text-4xl font-semibold leading-none hover:bg-slate-100"
                 onClick={() => handleDateNavigation('next')}
                 aria-label="다음 날짜"
               >
