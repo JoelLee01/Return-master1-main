@@ -4676,7 +4676,7 @@ export default function Home() {
         document.body.classList.remove('receive-flash-success', 'receive-flash-error');
         setReceiveFlash(null);
         receiveFlashTimer.current = null;
-      }, 1400);
+      }, 1100);
     });
   };
 
@@ -5340,8 +5340,10 @@ export default function Home() {
       {/* 입고 결과를 화면 전체 배경으로 알림. 요소는 위에 그대로 둔다. */}
       {receiveFlash && (
         <div
-          className={`fixed inset-0 pointer-events-none z-0 animate-receive-blink-bg ${
-            receiveFlash === 'success' ? 'bg-green-400' : 'bg-red-400'
+          className={`fixed inset-0 pointer-events-none z-0 ${
+            receiveFlash === 'success'
+              ? 'bg-emerald-50 animate-receive-blink-success'
+              : 'bg-red-400 animate-receive-blink-error'
           }`}
           aria-hidden
         />
