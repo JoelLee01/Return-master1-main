@@ -25,17 +25,16 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
 
   const currentItem = selectedItems[selectedItemIndex];
 
-  // 검색어에 따른 상품 필터링
+  // 검색어에 따른 상품 필터링. 상품명과 사입상품명만 찾고, 일치하는 상품은 모두 보여 준다.
   useEffect(() => {
     if (!searchTerm.trim()) {
-      setFilteredProducts(products.slice(0, 20)); // 처음 20개만 표시
+      setFilteredProducts(products.slice(0, 20)); // 검색 전에는 처음 20개만 표시
     } else {
-      const filtered = products.filter(product => 
-        product.productName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.purchaseName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.optionName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
-      ).slice(0, 20);
+      const query = searchTerm.toLowerCase();
+      const filtered = products.filter(product =>
+        product.productName?.toLowerCase().includes(query) ||
+        product.purchaseName?.toLowerCase().includes(query)
+      );
       setFilteredProducts(filtered);
     }
   }, [searchTerm, products]);
@@ -81,8 +80,11 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
 
   return (
     <NewModal isOpen={isOpen} onClose={onClose}>
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col">
-        <div className="bg-gradient-to-r from-purple-600 to-pink-600 p-4 text-white">
+      <div
+        className="bg-white rounded-lg shadow-xl w-full max-w-4xl overflow-hidden flex flex-col"
+        style={{ maxHeight: 'var(--popup-height)', height: 'var(--popup-height)' }}
+      >
+        <div className="shrink-0 bg-gradient-to-r from-purple-600 to-pink-600 p-4 text-white">
           <div className="flex justify-between items-center">
             <h3 className="text-xl font-semibold">
               수동 재매칭 ({selectedItemIndex + 1}/{selectedItems.length})
@@ -95,7 +97,7 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto p-6">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-6">
           {/* 현재 선택된 아이템 정보 */}
           <div className="bg-blue-50 p-4 rounded-lg mb-4">
             <h4 className="font-semibold text-blue-800 mb-2">재매칭할 반품 아이템:</h4>
@@ -120,7 +122,7 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
           <div className="mb-4">
             <input
               type="text"
-              placeholder="상품명, 옵션명, 바코드로 검색..."
+              placeholder="상품명, 사입상품명으로 검색..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent"
@@ -128,25 +130,28 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
           </div>
 
           {/* 상품 목록 */}
-          <div className="overflow-y-auto max-h-[50vh]">
-            <table className="w-full border-collapse">
+          {searchTerm.trim() && (
+            <p className="mb-2 text-sm text-gray-600">검색 결과 {filteredProducts.length}개</p>
+          )}
+          <div className="min-h-0 flex-1 overflow-auto">
+            <table className="w-full min-w-[720px] border-collapse">
               <thead className="bg-gray-100 sticky top-0">
                 <tr>
-                  <th className="p-2 text-left border">바코드</th>
-                  <th className="p-2 text-left border">상품명</th>
-                  <th className="p-2 text-left border">사입상품명</th>
-                  <th className="p-2 text-left border">옵션명</th>
-                  <th className="p-2 text-left border">액션</th>
+                  <th className="whitespace-nowrap p-2 text-left border">바코드</th>
+                  <th className="whitespace-nowrap p-2 text-left border">상품명</th>
+                  <th className="whitespace-nowrap p-2 text-left border">사입상품명</th>
+                  <th className="whitespace-nowrap p-2 text-left border">옵션명</th>
+                  <th className="whitespace-nowrap p-2 text-left border">액션</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredProducts.map((product, index) => (
-                  <tr key={index} className="hover:bg-gray-50 border-b">
-                    <td className="p-2 border font-mono text-sm">{product.barcode}</td>
+                  <tr key={`${product.barcode || 'no-barcode'}-${index}`} className="hover:bg-gray-50 border-b">
+                    <td className="whitespace-nowrap p-2 border font-mono text-sm">{product.barcode}</td>
                     <td className="p-2 border text-sm">{product.productName}</td>
-                    <td className="p-2 border text-sm">{product.purchaseName}</td>
-                    <td className="p-2 border text-sm">{product.optionName}</td>
-                    <td className="p-2 border">
+                    <td className="whitespace-nowrap p-2 border text-sm">{product.purchaseName}</td>
+                    <td className="whitespace-nowrap p-2 border text-sm">{product.optionName}</td>
+                    <td className="whitespace-nowrap p-2 border">
                       <button
                         onClick={() => handleRematch(product)}
                         className="px-3 py-1 bg-purple-500 hover:bg-purple-600 text-white rounded text-sm transition-colors"
@@ -165,7 +170,7 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
         </div>
 
         {/* 하단 버튼들 */}
-        <div className="bg-gray-50 p-4 flex justify-between">
+        <div className="shrink-0 bg-gray-50 p-4 flex justify-between">
           <div className="flex gap-2">
             <button
               onClick={handlePrevious}
