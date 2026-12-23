@@ -14,6 +14,7 @@ import TrackingNumberModal from '@/components/TrackingNumberModal';
 import MatchProductModal from '@/components/MatchProductModal';
 import PendingReturnsModal from '@/components/PendingReturnsModal';
 import ManualRematchModal from '@/components/ManualRematchModal';
+import { CompletedDateCalendar } from '@/components/CompletedDateCalendar';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
 import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/utils/smartstore';
 import {
@@ -4178,6 +4179,7 @@ export default function Home() {
   const [currentDateIndex, setCurrentDateIndex] = useState(0);
   const [currentDate, setCurrentDate] = useState('');
   const [availableDates, setAvailableDates] = useState<string[]>([]);
+  const [completedCalendarTarget, setCompletedCalendarTarget] = useState<'header' | 'list' | null>(null);
 
   // 전역 z-index 관리 변수 - 더 높은 값으로 시작
   let globalZIndex = 10000;
@@ -4398,18 +4400,7 @@ export default function Home() {
     navigateToDate(direction);
   };
 
-  const completedDateInputValue = (() => {
-    const match = currentDate.match(/(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})/);
-    if (!match) return '';
-    return `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}`;
-  })();
-
-  const jumpToCompletedDate = (isoDate: string) => {
-    if (!isoDate) return;
-    const [year, month, day] = isoDate.split('-').map(Number);
-    if (!year || !month || !day) return;
-
-    const dateKey = new Date(year, month - 1, day).toLocaleDateString('ko-KR');
+  const jumpToCompletedDate = (dateKey: string) => {
     const index = availableDates.indexOf(dateKey);
     if (index < 0) {
       setMessage(`${dateKey} 날짜의 입고완료 반품이 없습니다.`);
@@ -4421,19 +4412,6 @@ export default function Home() {
     setSelectedCompletedItems([]);
     setMessage(`${dateKey} 날짜의 데이터로 이동했습니다.`);
   };
-
-  const renderCompletedDatePicker = (label: React.ReactNode, className: string) => (
-    <label className={`relative inline-flex cursor-pointer items-center justify-center rounded-lg hover:bg-slate-100 ${className}`} title="날짜를 눌러 달력에서 선택">
-      {label}
-      <input
-        type="date"
-        aria-label="입고완료 날짜 선택"
-        className="absolute inset-0 cursor-pointer opacity-0"
-        value={completedDateInputValue}
-        onChange={(event) => jumpToCompletedDate(event.target.value)}
-      />
-    </label>
-  );
   
   // 반품 사유와 상세 사유 표시를 위한 함수 추가
   const getReturnReasonDisplay = (item: ReturnItem): string => {
@@ -5684,14 +5662,19 @@ export default function Home() {
               >
                 ‹
               </button>
-              {renderCompletedDatePicker(
-                currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
+              <CompletedDateCalendar
+                label={currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
                   year: 'numeric',
                   month: '2-digit',
                   day: '2-digit'
-                }),
-                'min-w-[9.5rem] px-2 text-center text-2xl font-bold tracking-tight'
-              )}
+                })}
+                className="min-w-[9.5rem] px-2 text-center text-2xl font-bold tracking-tight"
+                currentDate={currentDate}
+                availableDates={availableDates}
+                open={completedCalendarTarget === 'header'}
+                onOpenChange={(open) => setCompletedCalendarTarget(open ? 'header' : null)}
+                onSelectDate={jumpToCompletedDate}
+              />
               <button
                 className="flex h-12 w-12 items-center justify-center rounded-full text-4xl font-semibold leading-none hover:bg-slate-100"
                 onClick={() => handleDateNavigation('next')}
@@ -5809,15 +5792,21 @@ export default function Home() {
               <div className="border border-gray-200 rounded-md overflow-hidden">
                                   <div className="bg-gray-100 px-4 py-2 font-medium flex items-center justify-between">
                     <div className="flex items-center">
-                      {renderCompletedDatePicker(
-                        new Date(currentDate).toLocaleDateString('ko-KR', { 
+                      <CompletedDateCalendar
+                        label={new Date(currentDate).toLocaleDateString('ko-KR', { 
                           year: 'numeric', 
                           month: 'long', 
                           day: 'numeric',
                           weekday: 'long'
-                        }),
-                        'px-1'
-                      )}
+                        })}
+                        className="px-1"
+                        align="left"
+                        currentDate={currentDate}
+                        availableDates={availableDates}
+                        open={completedCalendarTarget === 'list'}
+                        onOpenChange={(open) => setCompletedCalendarTarget(open ? 'list' : null)}
+                        onSelectDate={jumpToCompletedDate}
+                      />
                       <span className="ml-2 text-gray-600 text-sm">({currentDateItems.length}개)</span>
                     </div>
                                       {selectedCompletedItems.length > 0 && (
