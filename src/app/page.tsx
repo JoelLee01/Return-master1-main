@@ -739,6 +739,23 @@ export default function Home() {
       return false;
     }
   };
+
+  // 화면 반영 뒤 저장. 용량 초과가 나도 호출한 동작이 중간에 끊기지 않게 한다.
+  const persistAfterUiUpdate = (next: ReturnState, successMessage: string) => {
+    try {
+      const saved = saveLocalData(next);
+      if (!saved) {
+        setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+      }
+    } catch (persistError) {
+      console.error('화면 반영 후 저장 실패:', persistError);
+      setMessage(
+        `${successMessage} (화면 반영은 완료되었으나 저장에 실패했습니다: ${
+          persistError instanceof Error ? persistError.message : String(persistError)
+        })`
+      );
+    }
+  };
   
   // 로컬 데이터 자동 저장 함수 (Firebase 대신)
   const autoSaveLocalData = useCallback(() => {
@@ -1809,11 +1826,6 @@ export default function Home() {
       products: returnState.products 
     }});
     
-    // 로컬 스토리지 업데이트 (분리 저장)
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('completedReturns', JSON.stringify(updatedCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
     // 날짜 목록 업데이트 및 오늘 날짜로 이동
     const todayDateKey = midnightToday.toLocaleDateString('ko-KR');
     const newAvailableDates = Array.from(new Set([...availableDates, todayDateKey]))
@@ -1851,7 +1863,13 @@ export default function Home() {
     
     setSelectedItems([]);
     setSelectAll(false);
-    setMessage(`${itemsToProcess.length}개 항목을 입고 처리했습니다.`);
+    const processMessage = `${itemsToProcess.length}개 항목을 입고 처리했습니다.`;
+    setMessage(processMessage);
+    persistAfterUiUpdate({
+      pendingReturns: updatedPendingReturns,
+      completedReturns: updatedCompletedReturns,
+      products: returnState.products
+    }, processMessage);
   };
 
   // 단일 항목 입고 처리
@@ -1891,11 +1909,6 @@ export default function Home() {
       products: returnState.products 
     }});
     
-    // 로컬 스토리지 업데이트 (분리 저장)
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('completedReturns', JSON.stringify(updatedCompletedReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
     // 날짜 목록 업데이트 및 오늘 날짜로 이동
     const todayDateKey = midnightToday.toLocaleDateString('ko-KR');
     const newAvailableDates = Array.from(new Set([...availableDates, todayDateKey]))
@@ -1932,7 +1945,13 @@ export default function Home() {
     });
     
     setSelectedItems(prev => prev.filter(i => i !== index));
-    setMessage('1개 항목을 입고 처리했습니다.');
+    const singleProcessMessage = '1개 항목을 입고 처리했습니다.';
+    setMessage(singleProcessMessage);
+    persistAfterUiUpdate({
+      pendingReturns: updatedPendingReturns,
+      completedReturns: updatedCompletedReturns,
+      products: returnState.products
+    }, singleProcessMessage);
   };
 
   // 반품사유 클릭 처리
@@ -1958,24 +1977,15 @@ export default function Home() {
       detailReason: detailReason.trim()
     };
     
-    // 로컬 스토리지에도 저장
     const isCompleted = returnState.completedReturns.some(item => item.id === currentReasonItem.id);
     const isPending = returnState.pendingReturns.some(item => item.id === currentReasonItem.id);
-    
-    if (isCompleted) {
-      const updatedCompletedReturns = returnState.completedReturns.map(item =>
-        item.id === currentReasonItem.id ? updatedItem : item
-      );
-      localStorage.setItem('completedReturns', JSON.stringify(updatedCompletedReturns));
-    }
-    
-    if (isPending) {
-      const updatedPendingReturns = returnState.pendingReturns.map(item =>
-        item.id === currentReasonItem.id ? updatedItem : item
-      );
-      localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    }
-    
+    const updatedCompletedReturns = isCompleted
+      ? returnState.completedReturns.map(item => item.id === currentReasonItem.id ? updatedItem : item)
+      : returnState.completedReturns;
+    const updatedPendingReturns = isPending
+      ? returnState.pendingReturns.map(item => item.id === currentReasonItem.id ? updatedItem : item)
+      : returnState.pendingReturns;
+
     dispatch({
       type: 'UPDATE_RETURN',
       payload: updatedItem
@@ -1984,8 +1994,14 @@ export default function Home() {
     // 모달 닫기 및 상태 업데이트
     setIsReasonModalOpen(false);
     setModalLevel(prev => Math.max(0, prev - 10));
-    setMessage('반품 사유 상세 정보가 저장되었습니다.');
-  }, [currentReasonItem, dispatch, returnState.completedReturns, returnState.pendingReturns]);
+    const reasonMessage = '반품 사유 상세 정보가 저장되었습니다.';
+    setMessage(reasonMessage);
+    persistAfterUiUpdate({
+      pendingReturns: updatedPendingReturns,
+      completedReturns: updatedCompletedReturns,
+      products: returnState.products
+    }, reasonMessage);
+  }, [currentReasonItem, dispatch, persistAfterUiUpdate, returnState.completedReturns, returnState.pendingReturns, returnState.products]);
 
   // 행 스타일 설정
   const getRowStyle = (item: ReturnItem, index: number, items: ReturnItem[]) => {
@@ -3459,7 +3475,8 @@ export default function Home() {
     // 기존 데이터 로딩
     setLoading(true);
     setMessage('데이터를 새로고침 중입니다...');
-    
+
+    try {
     // 🔧 수정: 로컬 스토리지에서 최신 데이터를 먼저 불러오기
     const loadCompressedData = (key: string) => {
       const data = localStorage.getItem(key);
@@ -3641,12 +3658,15 @@ export default function Home() {
           products: storedProducts
         }
       });
-      localStorage.setItem('pendingReturns', JSON.stringify(matchedReturns));
-      localStorage.setItem('lastUpdated', new Date().toISOString());
-      
-      setMessage(matchedCount > 0 
-        ? `새로고침 완료: ${matchedCount}개 상품이 자동 매칭되었습니다.` 
-        : '새로고침 완료.');
+      const refreshMessage = matchedCount > 0
+        ? `새로고침 완료: ${matchedCount}개 상품이 자동 매칭되었습니다.`
+        : '새로고침 완료.';
+      setMessage(refreshMessage);
+      persistAfterUiUpdate({
+        pendingReturns: matchedReturns,
+        completedReturns: finalCompletedReturns,
+        products: storedProducts
+      }, refreshMessage);
     } else {
       // 매칭 생략 시에도 최종 데이터로 상태·저장 한 번만 (자동저장이 로드 데이터로 덮어쓰지 않도록)
       dispatch({
@@ -3657,14 +3677,20 @@ export default function Home() {
           products: storedProducts
         }
       });
-      localStorage.setItem('pendingReturns', JSON.stringify(finalPendingReturns));
-      localStorage.setItem('lastUpdated', new Date().toISOString());
-      setMessage('새로고침 완료.');
+      const refreshMessage = '새로고침 완료.';
+      setMessage(refreshMessage);
+      persistAfterUiUpdate({
+        pendingReturns: finalPendingReturns,
+        completedReturns: finalCompletedReturns,
+        products: storedProducts
+      }, refreshMessage);
     }
-    
-    setTimeout(() => {
+    } catch (error) {
+      console.error('새로고침 오류:', error);
+      setMessage(`새로고침 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
       setLoading(false);
-    }, 500);
+    }
   };
   
   // 개별 아이템으로 변환하는 함수 (그룹화 제거)
@@ -3757,10 +3783,12 @@ export default function Home() {
           }
         });
         
-        // 로컬 스토리지도 업데이트
-        localStorage.setItem('products', JSON.stringify(uniqueProducts));
-        
-        setMessage(`상품 중복 제거 완료: ${removedCount}개 중복 항목이 제거되었습니다.`);
+        const refreshProductsMessage = `상품 중복 제거 완료: ${removedCount}개 중복 항목이 제거되었습니다.`;
+        setMessage(refreshProductsMessage);
+        persistAfterUiUpdate({
+          ...returnState,
+          products: uniqueProducts
+        }, refreshProductsMessage);
         console.log(`상품 중복 제거 완료: ${currentProducts.length} → ${uniqueProducts.length} (${removedCount}개 제거)`);
       } else {
         setMessage('중복된 상품이 없습니다.');
@@ -4518,9 +4546,14 @@ export default function Home() {
           payload: updatedProducts
         });
         
-        // 로컬 스토리지에 분리해서 저장
-        localStorage.setItem('products', JSON.stringify(updatedProducts));
-        localStorage.setItem('lastUpdated', new Date().toISOString());
+        // 상품 목록만 저장. 반품 목록은 매칭 결과가 상태에 반영된 뒤 자동 저장된다.
+        try {
+          localStorage.setItem('products', compressData(updatedProducts));
+          localStorage.setItem('lastUpdated', new Date().toISOString());
+        } catch (persistError) {
+          console.error('상품 데이터 저장 실패:', persistError);
+          setMessage(`상품 데이터는 화면에 반영되었으나 저장에 실패했습니다: ${persistError instanceof Error ? persistError.message : String(persistError)}`);
+        }
         
         // 자동 매칭 수행 (선택적)
         const unmatchedItems = returnState.pendingReturns.filter(item => !item.barcode);
@@ -4794,26 +4827,23 @@ export default function Home() {
       return;
     }
 
-    setLoading(true);
-    setMessage(`${selectedItems.length}개 항목을 삭제 중입니다...`);
-    
-    // 삭제 로직 구현 필요
-    setTimeout(() => {
-      // 선택된 항목 제외한 목록으로 업데이트
-      const updatedReturns = returnState.pendingReturns.filter((_, index) => !selectedItems.includes(index));
-      
-      dispatch({
-        type: 'SET_RETURNS',
-        payload: {
-          ...returnState,
-          pendingReturns: updatedReturns
-        }
-      });
-      
-      setSelectedItems([]);
-      setLoading(false);
-      setMessage(`${selectedItems.length}개 항목이 삭제되었습니다.`);
-    }, 1000);
+    const updatedReturns = returnState.pendingReturns.filter((_, index) => !selectedItems.includes(index));
+    const deleteMessage = `${selectedItems.length}개 항목이 삭제되었습니다.`;
+
+    dispatch({
+      type: 'SET_RETURNS',
+      payload: {
+        ...returnState,
+        pendingReturns: updatedReturns
+      }
+    });
+
+    setSelectedItems([]);
+    setMessage(deleteMessage);
+    persistAfterUiUpdate({
+      ...returnState,
+      pendingReturns: updatedReturns
+    }, deleteMessage);
   };
 
   // 입고전 목록에서 재매칭 클릭 시 수동매칭 팝업 열기 (상품 목록에서 바코드 직접 선택)
@@ -4862,10 +4892,13 @@ export default function Home() {
       type: 'SET_RETURNS',
       payload: { ...returnState, pendingReturns: updatedPending }
     });
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPending));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
     setSelectedItems([]);
-    setMessage(`재매칭 완료: ${selectedIds.size}개 중 ${rematchedCount}개 자동 매칭되었습니다.`);
+    const rematchMessage = `재매칭 완료: ${selectedIds.size}개 중 ${rematchedCount}개 자동 매칭되었습니다.`;
+    setMessage(rematchMessage);
+    persistAfterUiUpdate({
+      ...returnState,
+      pendingReturns: updatedPending
+    }, rematchMessage);
   };
 
   // 수동 재매칭 실행 핸들러
@@ -4903,11 +4936,12 @@ export default function Home() {
       }
     });
 
-    // 로컬 스토리지 업데이트
-    localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-
-    setMessage(`"${selectedItem.purchaseName}" 항목이 "${matchedProduct.productName}" (${newBarcode})로 재매칭되었습니다.`);
+    const manualRematchMessage = `"${selectedItem.purchaseName}" 항목이 "${matchedProduct.productName}" (${newBarcode})로 재매칭되었습니다.`;
+    setMessage(manualRematchMessage);
+    persistAfterUiUpdate({
+      ...returnState,
+      pendingReturns: updatedPendingReturns
+    }, manualRematchMessage);
   };
 
   // 상품 매칭을 위한 상태 추가
@@ -5137,11 +5171,13 @@ export default function Home() {
           payload: { ...currentState, pendingReturns: updatedPendingReturns }
         });
         
-        // 로컬 스토리지에 분리해서 저장
-        localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-        localStorage.setItem('lastUpdated', new Date().toISOString());
-        
-        setMessage(`${processedReturns.length}개 반품 항목이 성공적으로 추가되었습니다.`);
+        const uploadMessage = `${processedReturns.length}개 반품 항목이 성공적으로 추가되었습니다.`;
+        setMessage(uploadMessage);
+        persistAfterUiUpdate({
+          pendingReturns: updatedPendingReturns,
+          completedReturns: returnState.completedReturns,
+          products: returnState.products
+        }, uploadMessage);
       })
       .catch(error => {
         console.error('반품 데이터 처리 오류:', error);
@@ -5153,76 +5189,54 @@ export default function Home() {
       });
   };
 
-  // 상품 매칭 처리 함수
+  // 상품 매칭 처리 함수 — 전역 loading을 쓰지 않아 저장 실패 시에도 처리 중이 남지 않음
   const handleProductMatch = (returnItem: ReturnItem, product: ProductInfo) => {
-    setLoading(true);
-    
-    // 매칭된 상품 정보로 반품 아이템 업데이트
-    const updatedItem = {
-      ...returnItem,
-      barcode: product.barcode,
-      purchaseName: product.purchaseName || product.productName, // 사입상품명을 우선적으로 사용 (중요)
-      zigzagProductCode: product.zigzagProductCode || '',
-      customProductCode: product.customProductCode || '',
-      matchType: 'manual',
-      matchSimilarity: 1.0,
-      matchedProductName: product.productName
-    };
-    
-    console.log('매칭 완료:', {
-      원래상품명: returnItem.productName,
-      매칭된사입상품명: updatedItem.purchaseName,
-      바코드: updatedItem.barcode
-    });
-    
-    // 아이템이 pendingReturns에 있는지 확인
-    const isInPending = returnState.pendingReturns.some(item => item.id === returnItem.id);
-    
-    if (isInPending) {
-      // pendingReturns에서 업데이트
-      const updatedPendingReturns = returnState.pendingReturns.map(item =>
-        item.id === returnItem.id ? updatedItem : item
-      );
-      
+    try {
+      const updatedItem = {
+        ...returnItem,
+        barcode: product.barcode,
+        purchaseName: product.purchaseName || product.productName,
+        zigzagProductCode: product.zigzagProductCode || '',
+        customProductCode: product.customProductCode || '',
+        matchType: 'manual',
+        matchSimilarity: 1.0,
+        matchedProductName: product.productName
+      };
+
+      const isInPending = returnState.pendingReturns.some(item => item.id === returnItem.id);
+      const nextState: ReturnState = isInPending
+        ? {
+            ...returnState,
+            pendingReturns: returnState.pendingReturns.map(item =>
+              item.id === returnItem.id ? updatedItem : item
+            )
+          }
+        : {
+            ...returnState,
+            completedReturns: returnState.completedReturns.map(item =>
+              item.id === returnItem.id ? updatedItem : item
+            )
+          };
+
       dispatch({
         type: 'SET_RETURNS',
-        payload: {
-          ...returnState,
-          pendingReturns: updatedPendingReturns
-        }
+        payload: nextState
       });
-      
-      localStorage.setItem('pendingReturns', JSON.stringify(updatedPendingReturns));
-    } else {
-      // completedReturns에서 업데이트
-      const updatedCompletedReturns = returnState.completedReturns.map(item =>
-        item.id === returnItem.id ? updatedItem : item
-      );
-      
-      dispatch({
-        type: 'SET_RETURNS',
-        payload: {
-          ...returnState,
-          completedReturns: updatedCompletedReturns
-        }
-      });
-      
-      localStorage.setItem('completedReturns', JSON.stringify(updatedCompletedReturns));
+
+      setShowProductMatchModal(false);
+      if (!isInPending) {
+        setSelectedCompletedItems([]);
+        setSelectAllCompleted(false);
+      }
+
+      const matchMessage = `"${returnItem.productName}" 상품이 "${product.purchaseName || product.productName}"(으)로 매칭되었습니다.`;
+      setMessage(matchMessage);
+      persistAfterUiUpdate(nextState, matchMessage);
+    } catch (error) {
+      console.error('상품 매칭 오류:', error);
+      setMessage(`상품 매칭 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`);
+      setShowProductMatchModal(false);
     }
-    
-    localStorage.setItem('lastUpdated', new Date().toISOString());
-    
-    // 모달 닫기
-    setShowProductMatchModal(false);
-    setLoading(false);
-    
-    // 완료된 항목에서 매칭한 경우 선택 해제
-    if (!returnState.pendingReturns.some(item => item.id === returnItem.id)) {
-      setSelectedCompletedItems([]);
-      setSelectAllCompleted(false);
-    }
-    
-    setMessage(`"${returnItem.productName}" 상품이 "${product.purchaseName || product.productName}"(으)로 매칭되었습니다.`);
   };
 
   return (
