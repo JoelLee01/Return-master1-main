@@ -5141,52 +5141,84 @@ export default function Home() {
     if (ok) setIsDateChangeModalOpen(false);
   };
 
-  // 반품 데이터 업로드 핸들러
-  const handleReturnFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files || e.target.files.length === 0) return;
-    
-    const file = e.target.files[0];
+  // 반품 데이터 업로드 핸들러. 여러 파일을 한 번에 고를 수 있고,
+  // 비밀번호가 있는 파일은 기존처럼 1234로 열고, 없는 파일은 그대로 읽는다.
+  const handleReturnFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length === 0) return;
+
     setLoading(true);
-    setMessage('반품 데이터 파일을 처리 중입니다...');
-    
-    // 파일 처리 로직 구현
-    parseReturnExcel(file)
-      .then(returns => {
-        if (returns.length === 0) {
-          setMessage('파일에서 유효한 반품 데이터를 찾을 수 없습니다.');
-          return;
+    setMessage(
+      files.length === 1
+        ? '반품 데이터 파일을 처리 중입니다...'
+        : `${files.length}개 반품 파일을 처리 중입니다...`
+    );
+
+    try {
+      const processedReturns: ReturnItem[] = [];
+      const emptyFiles: string[] = [];
+      const failedFiles: string[] = [];
+
+      for (const file of files) {
+        try {
+          const returns = await parseReturnExcel(file);
+          if (returns.length === 0) {
+            emptyFiles.push(file.name);
+            continue;
+          }
+
+          processedReturns.push(...returns.map(item => ({
+            ...item,
+            returnReason: simplifyReturnReason(item.returnReason)
+          })));
+        } catch (error) {
+          console.error('반품 데이터 처리 오류:', file.name, error);
+          failedFiles.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`);
         }
-        
-        // 반품사유 단순화 처리
-        const processedReturns = returns.map(item => ({
-          ...item,
-          returnReason: simplifyReturnReason(item.returnReason)
-        }));
-        
-        // 상태 업데이트 (Redux 스토어에 추가) - 여러 항목을 한 번에 추가
-        const currentState = { pendingReturns: returnState.pendingReturns, completedReturns: returnState.completedReturns, products: returnState.products };
-        const updatedPendingReturns = [...currentState.pendingReturns, ...processedReturns];
-        dispatch({ 
-          type: 'SET_RETURNS', 
-          payload: { ...currentState, pendingReturns: updatedPendingReturns }
-        });
-        
-        const uploadMessage = `${processedReturns.length}개 반품 항목이 성공적으로 추가되었습니다.`;
-        setMessage(uploadMessage);
-        persistAfterUiUpdate({
-          pendingReturns: updatedPendingReturns,
-          completedReturns: returnState.completedReturns,
-          products: returnState.products
-        }, uploadMessage);
-      })
-      .catch(error => {
-        console.error('반품 데이터 처리 오류:', error);
-        setMessage(`반품 데이터 처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`);
-      })
-      .finally(() => {
-        setLoading(false);
-        e.target.value = ''; // 파일 입력 초기화
+      }
+
+      if (processedReturns.length === 0) {
+        if (failedFiles.length > 0) {
+          setMessage(`반품 데이터 처리 중 오류가 발생했습니다: ${failedFiles.join(' / ')}`);
+        } else {
+          setMessage('파일에서 유효한 반품 데이터를 찾을 수 없습니다.');
+        }
+        return;
+      }
+
+      const currentState = { pendingReturns: returnState.pendingReturns, completedReturns: returnState.completedReturns, products: returnState.products };
+      const updatedPendingReturns = [...currentState.pendingReturns, ...processedReturns];
+      dispatch({
+        type: 'SET_RETURNS',
+        payload: { ...currentState, pendingReturns: updatedPendingReturns }
       });
+
+      const messageParts = [
+        files.length === 1
+          ? `${processedReturns.length}개 반품 항목이 성공적으로 추가되었습니다.`
+          : `${files.length}개 파일에서 ${processedReturns.length}개 반품 항목이 성공적으로 추가되었습니다.`
+      ];
+      if (emptyFiles.length > 0) {
+        messageParts.push(`유효한 데이터가 없는 파일: ${emptyFiles.join(', ')}`);
+      }
+      if (failedFiles.length > 0) {
+        messageParts.push(`처리하지 못한 파일: ${failedFiles.join(' / ')}`);
+      }
+
+      const uploadMessage = messageParts.join(' ');
+      setMessage(uploadMessage);
+      persistAfterUiUpdate({
+        pendingReturns: updatedPendingReturns,
+        completedReturns: returnState.completedReturns,
+        products: returnState.products
+      }, uploadMessage);
+    } catch (error) {
+      console.error('반품 데이터 처리 오류:', error);
+      setMessage(`반품 데이터 처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setLoading(false);
+      e.target.value = '';
+    }
   };
 
   // 상품 매칭 처리 함수 — 전역 loading을 쓰지 않아 저장 실패 시에도 처리 중이 남지 않음
@@ -5335,6 +5367,7 @@ export default function Home() {
             type="file"
             id="returnFile"
             accept=".xlsx,.xls"
+            multiple
             onChange={handleReturnFileUpload}
             ref={returnFileRef}
             className="hidden"
