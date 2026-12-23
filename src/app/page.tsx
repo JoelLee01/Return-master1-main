@@ -4697,7 +4697,7 @@ export default function Home() {
         document.body.classList.remove('receive-flash-success', 'receive-flash-error');
         setReceiveFlash(null);
         receiveFlashTimer.current = null;
-      }, 1100);
+      }, 1400);
     });
   };
 
