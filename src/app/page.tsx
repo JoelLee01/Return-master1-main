@@ -4653,6 +4653,12 @@ export default function Home() {
   const [trackingSearch, setTrackingSearch] = useState('');
   const [trackingSearchResult, setTrackingSearchResult] = useState<ReturnItem | null>(null);
   const [isTrackingNumberValid, setIsTrackingNumberValid] = useState<boolean | null>(null);
+  const trackingInputRef = useRef<HTMLInputElement>(null);
+  const [lastReceivePreview, setLastReceivePreview] = useState<{
+    kind: 'received' | 'already';
+    trackingNumber: string;
+    items: ReturnItem[];
+  } | null>(null);
   const [receiveFlash, setReceiveFlash] = useState<'success' | 'error' | null>(null);
   const receiveFlashTimer = useRef<number | null>(null);
   // 수거송장 입고 전용 로딩 — 전역 loading을 쓰지 않아 다른 버튼을 잠그지 않음
@@ -4689,6 +4695,27 @@ export default function Home() {
     };
   }, []);
 
+  const focusTrackingInput = () => {
+    window.setTimeout(() => {
+      trackingInputRef.current?.focus();
+    }, 0);
+  };
+
+  const formatReceiveDate = (value?: Date | string) => {
+    if (!value) return '날짜 없음';
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) return '날짜 없음';
+    return date.toLocaleDateString('ko-KR', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+  };
+
+  const matchesTrackingNumber = (item: ReturnItem, searchTerm: string) =>
+    (item.pickupTrackingNumber && item.pickupTrackingNumber === searchTerm) ||
+    (item.returnTrackingNumber && item.returnTrackingNumber === searchTerm);
+
   // 수거송장번호 검색 이벤트 핸들러 개선 - Enter 키 입력 시 바로 입고 처리
   const handleTrackingKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -4700,6 +4727,7 @@ export default function Home() {
         setMessage('수거송장번호를 입력해주세요.');
         setIsTrackingNumberValid(false);
         flashReceiveResult('error');
+        focusTrackingInput();
         return;
       }
       
@@ -4716,6 +4744,7 @@ export default function Home() {
       setMessage('수거송장번호를 입력해주세요.');
       setIsTrackingNumberValid(false);
       flashReceiveResult('error');
+      focusTrackingInput();
       return;
     }
 
@@ -4726,16 +4755,34 @@ export default function Home() {
     }
     
     // 동일한 수거송장번호를 가진 모든 항목 찾기 (수거송장번호 우선)
-    const matchingItems = returnState.pendingReturns.filter(item => 
-      (item.pickupTrackingNumber && item.pickupTrackingNumber === searchTerm) ||
-      (item.returnTrackingNumber && item.returnTrackingNumber === searchTerm)
+    const matchingItems = returnState.pendingReturns.filter(item =>
+      matchesTrackingNumber(item, searchTerm)
     );
     
     if (matchingItems.length === 0) {
-      setMessage(`'${searchTerm}' 수거송장번호로 등록된 반품이 없습니다.`);
+      const alreadyReceived = returnState.completedReturns.filter(item =>
+        matchesTrackingNumber(item, searchTerm)
+      );
+      if (alreadyReceived.length > 0) {
+        const first = alreadyReceived[0];
+        const dateText = formatReceiveDate(first.completedAt);
+        const customerText = alreadyReceived.length === 1
+          ? first.customerName
+          : `${first.customerName} 외 ${alreadyReceived.length - 1}건`;
+        setMessage(`이미 입고됨 · ${dateText} · ${customerText}`);
+        setLastReceivePreview({
+          kind: 'already',
+          trackingNumber: searchTerm,
+          items: alreadyReceived,
+        });
+      } else {
+        setMessage(`'${searchTerm}' 수거송장번호로 등록된 반품이 없습니다.`);
+        setLastReceivePreview(null);
+      }
       setIsTrackingNumberValid(false);
       flashReceiveResult('error');
       setTrackingSearch(''); // 입력 필드 초기화
+      focusTrackingInput();
       return;
     }
     
@@ -4776,9 +4823,8 @@ export default function Home() {
       ];
       
       // 대기 목록에서 제거 - 수거송장번호와 반품송장번호 모두 확인
-      const updatedPendingReturns = returnState.pendingReturns.filter(item => 
-        !((item.pickupTrackingNumber && item.pickupTrackingNumber === searchTerm) ||
-          (item.returnTrackingNumber && item.returnTrackingNumber === searchTerm))
+      const updatedPendingReturns = returnState.pendingReturns.filter(item =>
+        !matchesTrackingNumber(item, searchTerm)
       );
 
       const nextReturnState = {
@@ -4814,6 +4860,11 @@ export default function Home() {
 
       // 2) 입고 성공 UI를 먼저 표시한 뒤 저장 (저장 실패해도 UI는 복구)
       setMessage(`'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다.`);
+      setLastReceivePreview({
+        kind: 'received',
+        trackingNumber: searchTerm,
+        items: completedItems,
+      });
       flashReceiveResult('success');
       setTrackingSearch('');
 
@@ -4843,6 +4894,7 @@ export default function Home() {
     } finally {
       receivingByTrackingRef.current = false;
       setIsReceivingByTracking(false);
+      focusTrackingInput();
     }
   };
 
@@ -5520,6 +5572,7 @@ export default function Home() {
           </div>
           <div className="flex flex-1 flex-col gap-2 md:flex-row">
             <input
+              ref={trackingInputRef}
               type="text"
               placeholder="수거송장번호 입력"
               className="flex-1 rounded-xl border border-emerald-100 bg-white px-4 py-2.5 text-sm outline-none focus:border-emerald-400"
@@ -5545,7 +5598,40 @@ export default function Home() {
           </div>
         )}
         
-        {/* 검색 결과 영역은 삭제하고 입고 처리 후 메시지로 대체 */}
+        {lastReceivePreview && (
+          <div
+            className={`mt-3 rounded-xl border px-4 py-3 ${
+              lastReceivePreview.kind === 'already'
+                ? 'border-rose-200 bg-white'
+                : 'border-emerald-200 bg-white'
+            }`}
+          >
+            <p className={`text-sm font-semibold ${
+              lastReceivePreview.kind === 'already' ? 'text-rose-700' : 'text-emerald-800'
+            }`}>
+              {lastReceivePreview.kind === 'already' ? '이미 입고됨' : '방금 입고'}
+              <span className="ml-2 font-medium text-slate-500">{lastReceivePreview.trackingNumber}</span>
+            </p>
+            <div className="mt-2 space-y-3">
+              {lastReceivePreview.items.map((item) => (
+                <div key={item.id} className="grid gap-1 sm:grid-cols-2">
+                  <p className="text-2xl font-bold text-slate-900">{item.customerName}</p>
+                  <p className="text-2xl font-bold text-slate-900">{item.purchaseName || item.productName}</p>
+                  <p className="text-lg text-slate-700">옵션 {item.optionName || '-'}</p>
+                  <p className="text-lg text-slate-700">수량 {item.quantity || 1}</p>
+                  <p className="text-lg font-semibold text-slate-800 sm:col-span-2">
+                    바코드 {item.barcode && item.barcode !== '-' ? item.barcode : '없음'}
+                  </p>
+                  {lastReceivePreview.kind === 'already' && (
+                    <p className="text-base font-semibold text-rose-700 sm:col-span-2">
+                      입고일 {formatReceiveDate(item.completedAt)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       
       {/* 입고완료 반품 목록 */}
