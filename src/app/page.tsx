@@ -26,6 +26,7 @@ import {
   letterSizesConflict
 } from '@/utils/optionMatching';
 import { utils, read } from 'xlsx';
+import MarketplaceCollectPanel from '@/components/marketplace/MarketplaceCollectPanel';
 
 // 전역 오류 처리기 재정의를 방지하는 원본 콘솔 메서드 보존
 const originalConsoleError = console.error;
@@ -5247,6 +5248,30 @@ export default function Home() {
           {message}
         </div>
       )}
+
+      <MarketplaceCollectPanel
+        pendingReturns={returnState.pendingReturns}
+        completedReturns={returnState.completedReturns}
+        products={returnState.products}
+        onReturnsApplied={(pendingReturns, nextMessage) => {
+          dispatch({
+            type: 'SET_RETURNS',
+            payload: {
+              ...returnState,
+              pendingReturns,
+            },
+          });
+          localStorage.setItem('pendingReturns', JSON.stringify(pendingReturns));
+          localStorage.setItem('lastUpdated', new Date().toISOString());
+          setMessage(nextMessage);
+        }}
+        onProductsApplied={(products, nextMessage) => {
+          dispatch({ type: 'SET_PRODUCTS', payload: products });
+          localStorage.setItem('products', JSON.stringify(products));
+          localStorage.setItem('lastUpdated', new Date().toISOString());
+          setMessage(nextMessage);
+        }}
+      />
 
       {/* 버튼 영역 */}
       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mb-6">

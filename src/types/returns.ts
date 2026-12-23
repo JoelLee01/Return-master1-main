@@ -21,6 +21,11 @@ export interface ReturnItem {
   matchType?: string;    // 상품 매칭 방식 (예: '상품명 완전일치', '유사도 매칭' 등)
   matchedProductName?: string; // 매칭된 상품 이름
   matchedProductOption?: string; // 매칭된 상품 옵션명
+  marketplace?: 'smartstore' | 'coupang' | 'zigzag';
+  marketplaceClaimId?: string;
+  productOrderNumber?: string;
+  marketplaceStatus?: string;
+  collectStatus?: string;
 }
 
 export interface ProductInfo {
