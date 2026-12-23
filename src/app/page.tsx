@@ -4697,7 +4697,7 @@ export default function Home() {
         document.body.classList.remove('receive-flash-success', 'receive-flash-error');
         setReceiveFlash(null);
         receiveFlashTimer.current = null;
-      }, 1400);
+      }, 1820);
     });
   };
 
@@ -5409,7 +5409,7 @@ export default function Home() {
         <div
           className={`fixed inset-0 pointer-events-none z-0 ${
             receiveFlash === 'success'
-              ? 'bg-emerald-50 animate-receive-blink-success'
+              ? 'bg-green-400 animate-receive-blink-success'
               : 'bg-red-400 animate-receive-blink-error'
           }`}
           aria-hidden

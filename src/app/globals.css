@@ -660,15 +660,15 @@ td {
   27%, 57% { opacity: 0.12; }
 }
 .animate-receive-blink-success {
-  animation: receive-blink-success 1.3s ease-in-out forwards;
+  animation: receive-blink-success 1.69s ease-in-out forwards;
 }
 .animate-receive-blink-error {
-  animation: receive-blink-error 1.3s ease-in-out forwards;
+  animation: receive-blink-error 1.69s ease-in-out forwards;
 }
 
 @keyframes receive-body-success {
   0%, 100% { background-color: #f4f6f8; }
-  12%, 42%, 72% { background-color: #ecfdf5; }
+  12%, 42%, 72% { background-color: #4ade80; }
   27%, 57% { background-color: #f4f6f8; }
 }
 @keyframes receive-body-error {
@@ -677,8 +677,8 @@ td {
   27%, 57% { background-color: #fee2e2; }
 }
 body.receive-flash-success {
-  animation: receive-body-success 1.3s ease-in-out;
+  animation: receive-body-success 1.69s ease-in-out;
 }
 body.receive-flash-error {
-  animation: receive-body-error 1.3s ease-in-out;
+  animation: receive-body-error 1.69s ease-in-out;
 }
