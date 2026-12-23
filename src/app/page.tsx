@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import { db, app } from '@/firebase/config';
 import { collection, getDocs, query, limit } from 'firebase/firestore';
 import { useReturnState } from '@/hooks/useReturnState';
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss';
 import { ReturnReasonModal } from '@/components/ReturnReasonModal';
 import TrackingNumberModal from '@/components/TrackingNumberModal';
 import MatchProductModal from '@/components/MatchProductModal';
@@ -365,6 +366,8 @@ export default function Home() {
   const pendingModalRef = useRef<HTMLDialogElement>(null);
   const productModalRef = useRef<HTMLDialogElement>(null);
   const settingsModalRef = useRef<HTMLDialogElement>(null);
+  const dateChangePanelRef = useRef<HTMLDivElement>(null);
+  const tableSizePanelRef = useRef<HTMLDivElement>(null);
   const refreshButtonRef = useRef<HTMLButtonElement>(null);
   
   // 반품 사유 관련 상태
@@ -4408,24 +4411,21 @@ export default function Home() {
     return displayText;
   };
 
-  // 모달 외부 클릭 처리 함수 추가
-  const handleOutsideClick = (e: React.MouseEvent<HTMLDialogElement>) => {
-    const dialogDimensions = e.currentTarget.getBoundingClientRect();
-    if (
-      e.clientX < dialogDimensions.left ||
-      e.clientX > dialogDimensions.right ||
-      e.clientY < dialogDimensions.top ||
-      e.clientY > dialogDimensions.bottom
-    ) {
-      e.currentTarget.close();
-      // 모달 스택에서 제거
-      const modalId = e.currentTarget.id;
-      if (modalId) {
-        setModalStack(prev => prev.filter(id => id !== modalId));
-        setModalLevel(prev => Math.max(0, prev - 10));
-      }
+  // 모달 외부 클릭 처리. 팝업 안에서 드래그를 시작한 경우에는 닫지 않는다.
+  const productBackdropDismiss = useBackdropDismiss(productModalRef, () => {
+    productModalRef.current?.close();
+    const modalId = productModalRef.current?.id;
+    if (modalId) {
+      setModalStack(prev => prev.filter(id => id !== modalId));
+      setModalLevel(prev => Math.max(0, prev - 10));
     }
-  };
+  });
+  const dateChangeBackdropDismiss = useBackdropDismiss(dateChangePanelRef, () => {
+    setIsDateChangeModalOpen(false);
+  });
+  const tableSizeBackdropDismiss = useBackdropDismiss(tableSizePanelRef, () => {
+    setShowTableSizeSettings(false);
+  });
 
   // 매칭 상품 종류 표시를 위한 함수 (중복 정의 제거)
   const getPurchaseNameString = (item: ReturnItem): string => {
@@ -5853,7 +5853,8 @@ export default function Home() {
       <dialog 
         ref={productModalRef} 
         className="modal w-11/12 max-w-5xl p-0 rounded-lg shadow-xl"
-        onClick={handleOutsideClick}
+        onPointerDown={productBackdropDismiss.onPointerDown}
+        onClick={productBackdropDismiss.onClick}
         id="productModal"
       >
         <div className="modal-box bg-white p-6">
@@ -6043,9 +6044,11 @@ export default function Home() {
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
           style={{ zIndex: 1000 + modalLevel }}
-          onClick={() => setIsDateChangeModalOpen(false)}
+          onPointerDown={dateChangeBackdropDismiss.onPointerDown}
+          onClick={dateChangeBackdropDismiss.onClick}
         >
           <div 
+            ref={dateChangePanelRef}
             className="bg-white rounded-lg shadow-xl w-11/12 max-w-md p-6"
             onClick={(e) => e.stopPropagation()}
           >
@@ -6101,9 +6104,11 @@ export default function Home() {
         <div 
           className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
           style={{ zIndex: 1000 + modalLevel }}
-          onClick={() => setShowTableSizeSettings(false)}
+          onPointerDown={tableSizeBackdropDismiss.onPointerDown}
+          onClick={tableSizeBackdropDismiss.onClick}
         >
           <div 
+            ref={tableSizePanelRef}
             className="bg-white rounded-lg shadow-xl w-11/12 max-w-2xl p-6"
             onClick={(e) => e.stopPropagation()}
           >

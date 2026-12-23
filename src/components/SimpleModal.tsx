@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss';
 
 interface SimpleModalProps {
   isOpen: boolean;
@@ -8,7 +9,9 @@ interface SimpleModalProps {
 
 const SimpleModal: React.FC<SimpleModalProps> = ({ isOpen, onClose, children }) => {
   const modalRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const modalId = useRef<string>(`modal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
+  const backdropDismiss = useBackdropDismiss(contentRef, onClose);
 
   useEffect(() => {
     // 클라이언트 사이드에서만 실행
@@ -71,19 +74,13 @@ const SimpleModal: React.FC<SimpleModalProps> = ({ isOpen, onClose, children }) 
     };
   }, [isOpen, onClose]);
 
-  // 모달 외부 클릭 시 닫기
-  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
-      onClose();
-    }
-  };
-
   if (!isOpen) return null;
 
   return (
     <div 
       className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-50"
-      onClick={handleBackdropClick}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
       ref={modalRef}
       style={{ 
         position: 'fixed',
@@ -98,6 +95,7 @@ const SimpleModal: React.FC<SimpleModalProps> = ({ isOpen, onClose, children }) 
     >
       <div 
         className="relative"
+        ref={contentRef}
         tabIndex={-1}
         style={{
           maxWidth: '95vw',
