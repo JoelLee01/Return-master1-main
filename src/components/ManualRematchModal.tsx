@@ -25,17 +25,18 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
 
   const currentItem = selectedItems[selectedItemIndex];
 
-  // 검색어에 따른 상품 필터링
+  // 검색어에 따른 상품 필터링. 검색 결과는 자르지 않고 일치하는 상품을 모두 보여 준다.
   useEffect(() => {
     if (!searchTerm.trim()) {
-      setFilteredProducts(products.slice(0, 20)); // 처음 20개만 표시
+      setFilteredProducts(products.slice(0, 20)); // 검색 전에는 처음 20개만 표시
     } else {
-      const filtered = products.filter(product => 
-        product.productName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.purchaseName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.optionName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.barcode?.toLowerCase().includes(searchTerm.toLowerCase())
-      ).slice(0, 20);
+      const query = searchTerm.toLowerCase();
+      const filtered = products.filter(product =>
+        product.productName?.toLowerCase().includes(query) ||
+        product.purchaseName?.toLowerCase().includes(query) ||
+        product.optionName?.toLowerCase().includes(query) ||
+        product.barcode?.toLowerCase().includes(query)
+      );
       setFilteredProducts(filtered);
     }
   }, [searchTerm, products]);
@@ -128,6 +129,9 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
           </div>
 
           {/* 상품 목록 */}
+          {searchTerm.trim() && (
+            <p className="mb-2 text-sm text-gray-600">검색 결과 {filteredProducts.length}개</p>
+          )}
           <div className="overflow-y-auto max-h-[50vh]">
             <table className="w-full border-collapse">
               <thead className="bg-gray-100 sticky top-0">
@@ -141,7 +145,7 @@ const ManualRematchModal: React.FC<ManualRematchModalProps> = ({
               </thead>
               <tbody>
                 {filteredProducts.map((product, index) => (
-                  <tr key={index} className="hover:bg-gray-50 border-b">
+                  <tr key={`${product.barcode || 'no-barcode'}-${index}`} className="hover:bg-gray-50 border-b">
                     <td className="p-2 border font-mono text-sm">{product.barcode}</td>
                     <td className="p-2 border text-sm">{product.productName}</td>
                     <td className="p-2 border text-sm">{product.purchaseName}</td>
