@@ -14,6 +14,7 @@ import TrackingNumberModal from '@/components/TrackingNumberModal';
 import MatchProductModal from '@/components/MatchProductModal';
 import PendingReturnsModal from '@/components/PendingReturnsModal';
 import ManualRematchModal from '@/components/ManualRematchModal';
+import { CompletedDateCalendar } from '@/components/CompletedDateCalendar';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
 import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/utils/smartstore';
 import {
@@ -4178,6 +4179,7 @@ export default function Home() {
   const [currentDateIndex, setCurrentDateIndex] = useState(0);
   const [currentDate, setCurrentDate] = useState('');
   const [availableDates, setAvailableDates] = useState<string[]>([]);
+  const [completedCalendarTarget, setCompletedCalendarTarget] = useState<'header' | 'list' | null>(null);
 
   // 전역 z-index 관리 변수 - 더 높은 값으로 시작
   let globalZIndex = 10000;
@@ -4396,6 +4398,19 @@ export default function Home() {
   // 날짜 이동 핸들러 수정
   const handleDateNavigation = (direction: 'prev' | 'next') => {
     navigateToDate(direction);
+  };
+
+  const jumpToCompletedDate = (dateKey: string) => {
+    const index = availableDates.indexOf(dateKey);
+    if (index < 0) {
+      setMessage(`${dateKey} 날짜의 입고완료 반품이 없습니다.`);
+      return;
+    }
+
+    setCurrentDateIndex(index);
+    setCurrentDate(dateKey);
+    setSelectedCompletedItems([]);
+    setMessage(`${dateKey} 날짜의 데이터로 이동했습니다.`);
   };
   
   // 반품 사유와 상세 사유 표시를 위한 함수 추가
@@ -4682,7 +4697,7 @@ export default function Home() {
         document.body.classList.remove('receive-flash-success', 'receive-flash-error');
         setReceiveFlash(null);
         receiveFlashTimer.current = null;
-      }, 1100);
+      }, 1400);
     });
   };
 
@@ -5647,13 +5662,19 @@ export default function Home() {
               >
                 ‹
               </button>
-              <div className="min-w-[9.5rem] text-center text-2xl font-bold tracking-tight">
-                {currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
+              <CompletedDateCalendar
+                label={currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
                   year: 'numeric',
                   month: '2-digit',
                   day: '2-digit'
                 })}
-              </div>
+                className="min-w-[9.5rem] px-2 text-center text-2xl font-bold tracking-tight"
+                currentDate={currentDate}
+                availableDates={availableDates}
+                open={completedCalendarTarget === 'header'}
+                onOpenChange={(open) => setCompletedCalendarTarget(open ? 'header' : null)}
+                onSelectDate={jumpToCompletedDate}
+              />
               <button
                 className="flex h-12 w-12 items-center justify-center rounded-full text-4xl font-semibold leading-none hover:bg-slate-100"
                 onClick={() => handleDateNavigation('next')}
@@ -5771,12 +5792,21 @@ export default function Home() {
               <div className="border border-gray-200 rounded-md overflow-hidden">
                                   <div className="bg-gray-100 px-4 py-2 font-medium flex items-center justify-between">
                     <div className="flex items-center">
-                      {new Date(currentDate).toLocaleDateString('ko-KR', { 
-                        year: 'numeric', 
-                        month: 'long', 
-                        day: 'numeric',
-                        weekday: 'long'
-                      })}
+                      <CompletedDateCalendar
+                        label={new Date(currentDate).toLocaleDateString('ko-KR', { 
+                          year: 'numeric', 
+                          month: 'long', 
+                          day: 'numeric',
+                          weekday: 'long'
+                        })}
+                        className="px-1"
+                        align="left"
+                        currentDate={currentDate}
+                        availableDates={availableDates}
+                        open={completedCalendarTarget === 'list'}
+                        onOpenChange={(open) => setCompletedCalendarTarget(open ? 'list' : null)}
+                        onSelectDate={jumpToCompletedDate}
+                      />
                       <span className="ml-2 text-gray-600 text-sm">({currentDateItems.length}개)</span>
                     </div>
                                       {selectedCompletedItems.length > 0 && (
