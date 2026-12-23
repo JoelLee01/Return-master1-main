@@ -351,6 +351,7 @@ export default function Home() {
   const { state: returnState, dispatch } = useReturnState();
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const [isReturnDropActive, setIsReturnDropActive] = useState(false);
   // ReturnState를 위한 setter 함수 추가
   const setReturnState = (newState: ReturnState | ((prev: ReturnState) => ReturnState)) => {
     if (typeof newState === 'function') {
@@ -451,7 +452,7 @@ export default function Home() {
               // 컬럼 너비 설정 (px) - 고정값
               columnWidths: {
                 customerName: 80, // 고객명 너비 - 고정
-                orderNumber: 125, // 주문번호 너비 - 고정
+                orderNumber: 168, // 주문번호 너비 - 16자리 주문번호가 한 줄로 보이게
                 productName: 140, // 상품명 너비 - 고정
                 optionName: 115, // 옵션명 너비 - 고정
                 quantity: 30, // 수량 너비 - 고정
@@ -4072,9 +4073,15 @@ export default function Home() {
                   className="px-2 py-2 border-x border-gray-300 cursor-pointer col-return-reason text-center return-reason-cell"
                   onClick={() => isDefective(item.returnReason) && handleReturnReasonClick(item)}
                 >
-                  <div className="return-reason-content">
+                  <span className={`return-reason-badge ${
+                    isDefective(item.returnReason)
+                      ? 'return-reason-badge-defect'
+                      : item.returnReason?.includes('단순변심')
+                        ? 'return-reason-badge-change'
+                        : 'return-reason-badge-other'
+                  }`}>
                     {getReturnReasonDisplay(item)}
-                  </div>
+                  </span>
                 </td>
                 <td className="px-2 py-2 border-x border-gray-300 col-tracking-number">
                   <div className="font-mono text-sm whitespace-nowrap bg-blue-100 px-2 py-1 rounded text-center">
@@ -5141,10 +5148,9 @@ export default function Home() {
     if (ok) setIsDateChangeModalOpen(false);
   };
 
-  // 반품 데이터 업로드 핸들러. 여러 파일을 한 번에 고를 수 있고,
+  // 반품 데이터 업로드. 여러 파일을 한 번에 고르거나 끌어다 놓을 수 있고,
   // 비밀번호가 있는 파일은 기존처럼 1234로 열고, 없는 파일은 그대로 읽는다.
-  const handleReturnFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files ? Array.from(e.target.files) : [];
+  const processReturnFiles = async (files: File[], resetInput?: () => void) => {
     if (files.length === 0) return;
 
     setLoading(true);
@@ -5217,8 +5223,40 @@ export default function Home() {
       setMessage(`반품 데이터 처리 중 오류가 발생했습니다: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       setLoading(false);
-      e.target.value = '';
+      resetInput?.();
     }
+  };
+
+  const handleReturnFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    await processReturnFiles(files, () => {
+      e.target.value = '';
+    });
+  };
+
+  const isReturnExcelFile = (file: File) => /\.xlsx?$/i.test(file.name);
+
+  const handleReturnDragOver = (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    if (!loading) setIsReturnDropActive(true);
+  };
+
+  const handleReturnDragLeave = (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsReturnDropActive(false);
+  };
+
+  const handleReturnDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsReturnDropActive(false);
+    if (loading) return;
+
+    const files = Array.from(e.dataTransfer.files).filter(isReturnExcelFile);
+    if (files.length === 0) {
+      setMessage('반품 업로드에는 엑셀 파일(.xlsx, .xls)만 놓을 수 있습니다.');
+      return;
+    }
+    await processReturnFiles(files);
   };
 
   // 상품 매칭 처리 함수 — 전역 loading을 쓰지 않아 저장 실패 시에도 처리 중이 남지 않음
@@ -5272,7 +5310,7 @@ export default function Home() {
   };
 
   return (
-    <main className="relative min-h-screen p-4 md:p-6">
+    <main className="relative min-h-screen">
       {/* 오류 시 메인 전체(비어 있는 부분 포함) 배경 블링크 1.5초 */}
       {errorBlink && (
         <div
@@ -5283,37 +5321,126 @@ export default function Home() {
       <div className="relative z-10">
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
-        <div className={`mb-6 p-5 rounded-lg min-h-[4rem] text-base md:text-lg flex items-center ${
+        <div className={`mb-4 rounded-2xl px-4 py-3 text-sm md:text-base ${
           isTrackingNumberValid === false 
-            ? 'bg-pink-100 text-red-800' 
+            ? 'bg-rose-50 text-rose-800' 
             : isTrackingNumberValid === true 
-            ? 'bg-green-100 text-green-800'
-            : 'bg-blue-100 text-blue-800'
+            ? 'bg-emerald-50 text-emerald-800'
+            : 'bg-sky-50 text-sky-900'
         }`}>
           {message}
         </div>
       )}
 
       {/* 버튼 영역 */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 mb-6">
+      <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <label
+          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#3b82f6] px-3 py-4 text-white shadow-sm hover:bg-[#2563eb]"
+          htmlFor="productFile"
+        >
+          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+            <path d="M12 16V5" />
+            <path d="m8 9 4-4 4 4" />
+            <path d="M5 19h14" />
+          </svg>
+          <span className="text-sm font-semibold">상품 업로드</span>
+          <input
+            type="file"
+            id="productFile"
+            accept=".xlsx,.xls"
+            onChange={handleProductFileUpload}
+            ref={productFileRef}
+            className="hidden"
+            disabled={loading}
+          />
+        </label>
+
+        <label
+          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#8b5cf6] px-3 py-4 text-white shadow-sm hover:bg-[#7c3aed]"
+          htmlFor="smartStoreFile"
+        >
+          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+            <path d="M7 7h7a4 4 0 0 1 0 8H9" />
+            <path d="m10 12-3 3 3 3" />
+            <path d="M17 17H10a4 4 0 0 1 0-8h5" />
+            <path d="m14 12 3-3-3-3" />
+          </svg>
+          <span className="text-sm font-semibold">스마트스토어 업로드</span>
+        </label>
+        <input
+          type="file"
+          id="smartStoreFile"
+          accept=".xlsx,.xls"
+          onChange={handleSmartStoreFileUpload}
+          className="hidden"
+          disabled={loading}
+        />
+
+        <label
+          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl px-3 py-4 text-white shadow-sm ${
+            isReturnDropActive ? 'bg-[#1d4ed8] ring-4 ring-blue-200' : 'bg-[#2563eb] hover:bg-[#1d4ed8]'
+          }`}
+          htmlFor="returnFile"
+          onDragOver={handleReturnDragOver}
+          onDragLeave={handleReturnDragLeave}
+          onDrop={handleReturnDrop}
+        >
+          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+            <path d="M12 16V5" />
+            <path d="m8 9 4-4 4 4" />
+            <path d="M5 19h14" />
+          </svg>
+          <span className="text-sm font-semibold">반품 업로드</span>
+          <span className="text-[11px] font-medium text-blue-100">파일을 끌어다 놓기</span>
+          <input
+            type="file"
+            id="returnFile"
+            accept=".xlsx,.xls"
+            multiple
+            onChange={handleReturnFileUpload}
+            ref={returnFileRef}
+            className="hidden"
+            disabled={loading}
+          />
+        </label>
+
         <button
-          className={`px-4 py-2 text-white rounded ${buttonColors.testButton}`}
+          className="flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#f5c518] px-3 py-4 text-[#3f3200] shadow-sm hover:bg-[#eab308] disabled:opacity-60"
+          onClick={() => {
+            setIsPendingModalOpen(true);
+            setTimeout(() => {
+              if (tableSettings.autoTextSize.enabled) {
+                detectAndHandleOverflow();
+              }
+            }, 100);
+          }}
+          disabled={loading}
+        >
+          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+            <path d="M4 8h16v11H4z" />
+            <path d="M8 8V6a4 4 0 0 1 8 0v2" />
+          </svg>
+          <span className="text-sm font-semibold">입고전 ({returnState.pendingReturns.length})</span>
+        </button>
+      </div>
+
+      <div className="mb-4 flex flex-wrap gap-2">
+        <button
+          className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
           onClick={checkLocalStorageStatus}
           disabled={loading}
         >
           저장소 상태 확인
         </button>
-        
         <button
-          className={`px-4 py-2 text-white rounded ${buttonColors.firebaseButton}`}
+          className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
           onClick={handleBackupData}
           disabled={loading}
         >
           데이터 백업
         </button>
-        
         <label
-          className={`px-4 py-2 text-white rounded text-center cursor-pointer bg-purple-500 hover:bg-purple-600`}
+          className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
           htmlFor="restoreFile"
         >
           데이터 복원
@@ -5326,57 +5453,8 @@ export default function Home() {
             disabled={loading}
           />
         </label>
-        
-        <label
-          className={`px-4 py-2 text-white rounded text-center cursor-pointer ${buttonColors.productButton}`}
-          htmlFor="productFile"
-        >
-          상품 업로드
-          <input
-            type="file"
-            id="productFile"
-            accept=".xlsx,.xls"
-            onChange={handleProductFileUpload}
-            ref={productFileRef}
-            className="hidden"
-            disabled={loading}
-          />
-        </label>
-        
-        <label
-          className="px-4 py-2 text-white rounded bg-purple-500 hover:bg-purple-600 cursor-pointer text-center"
-          htmlFor="smartStoreFile"
-        >
-          스마트스토어 업로드
-        </label>
-        <input
-          type="file"
-          id="smartStoreFile"
-          accept=".xlsx,.xls"
-          onChange={handleSmartStoreFileUpload}
-          className="hidden"
-          disabled={loading}
-        />
-        
-        <label
-          className={`px-4 py-2 text-white rounded text-center cursor-pointer ${buttonColors.returnButton}`}
-          htmlFor="returnFile"
-        >
-          반품 업로드
-          <input
-            type="file"
-            id="returnFile"
-            accept=".xlsx,.xls"
-            multiple
-            onChange={handleReturnFileUpload}
-            ref={returnFileRef}
-            className="hidden"
-            disabled={loading}
-          />
-        </label>
-        
         <button
-          className={`px-4 py-2 text-white rounded ${buttonColors.productListButton}`}
+          className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
           onClick={() => {
             setProductListTab('smartstore');
             productModalRef.current?.showModal();
@@ -5385,32 +5463,6 @@ export default function Home() {
         >
           상품 목록
         </button>
-        
-        <button
-          className={`px-4 py-2 text-white rounded ${buttonColors.pendingButton}`}
-                        onClick={() => {
-                          setIsPendingModalOpen(true);
-                          // 팝업이 열릴 때 오버플로우 감지 실행
-                          setTimeout(() => {
-                            if (tableSettings.autoTextSize.enabled) {
-                              console.log('팝업 열림 - 오버플로우 감지 실행');
-                              detectAndHandleOverflow();
-                            }
-                          }, 100);
-                        }}
-          disabled={loading}
-        >
-          입고전 ({returnState.pendingReturns.length})
-        </button>
-        
-        {/* 표 크기 조정 버튼 숨김 - 설정 완료 */}
-        {/* <button
-          className="px-4 py-2 text-white rounded bg-orange-500 hover:bg-orange-600"
-          onClick={() => setShowTableSizeSettings(true)}
-          disabled={loading}
-        >
-          표 크기 조정
-        </button> */}
       </div>
       
       {/* 로딩 표시 */}
@@ -5423,26 +5475,35 @@ export default function Home() {
       
       
       {/* 수거송장번호로 입고 영역 */}
-      <div className="mb-6 p-4 border rounded-lg shadow-sm bg-white">
-        <h2 className="text-xl font-semibold mb-4">수거송장번호로 입고</h2>
-        
-        <div className="flex flex-col md:flex-row space-y-2 md:space-y-0 md:space-x-2">
-          <input
-            type="text"
-            placeholder="수거송장번호 입력 후 Enter 또는 입고 버튼 클릭"
-            className="flex-1 px-4 py-2 border border-gray-300 rounded"
-            value={trackingSearch}
-            onChange={(e) => setTrackingSearch(e.target.value)}
-            onKeyDown={handleTrackingKeyDown}
-            disabled={isReceivingByTracking}
-          />
-          <button
-            className={`px-4 py-2 text-white rounded ${buttonColors.trackingButton}`}
-            onClick={handleReceiveByTracking}
-            disabled={isReceivingByTracking || !trackingSearch.trim()}
-          >
-            {isReceivingByTracking ? '입고 중...' : '입고'}
-          </button>
+      <div className="mb-4 rounded-2xl bg-[#e7f6ee] p-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center">
+          <div className="flex min-w-[180px] items-center gap-2 text-[#157347]">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/80" aria-hidden>
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path d="M4 7V5h2M18 5h2v2M20 17v2h-2M6 19H4v-2" />
+                <path d="M8 12h8M12 8v8" />
+              </svg>
+            </span>
+            <h2 className="text-base font-semibold">수거송장번호로 입고</h2>
+          </div>
+          <div className="flex flex-1 flex-col gap-2 md:flex-row">
+            <input
+              type="text"
+              placeholder="수거송장번호 입력"
+              className="flex-1 rounded-xl border border-emerald-100 bg-white px-4 py-2.5 text-sm outline-none focus:border-emerald-400"
+              value={trackingSearch}
+              onChange={(e) => setTrackingSearch(e.target.value)}
+              onKeyDown={handleTrackingKeyDown}
+              disabled={isReceivingByTracking}
+            />
+            <button
+              className="rounded-xl bg-[#16a34a] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803d] disabled:opacity-50"
+              onClick={handleReceiveByTracking}
+              disabled={isReceivingByTracking || !trackingSearch.trim()}
+            >
+              {isReceivingByTracking ? '입고 중...' : '입고'}
+            </button>
+          </div>
         </div>
 
         {isReceivingByTracking && (
@@ -5456,77 +5517,83 @@ export default function Home() {
       </div>
       
       {/* 입고완료 반품 목록 */}
-      <div className="p-4 border rounded-lg shadow-sm bg-white">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-semibold">입고완료 반품 목록</h2>
-          <div className="flex space-x-2">
-            <button
-              className={`px-3 py-1 text-white rounded ${buttonColors.downloadButton}`}
-              onClick={handleDownloadListExcel}
-              disabled={loading || returnState.completedReturns.length === 0}
-            >
-              목록 다운로드
-            </button>
-            <button
-              className="px-3 py-1 text-white rounded bg-purple-500 hover:bg-purple-600"
-              onClick={handleDownloadCompletedExcel}
-              disabled={loading || returnState.completedReturns.length === 0}
-            >
-              셀 복사용 다운로드
-            </button>
-          </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="mb-3 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <h2 className="text-lg font-semibold text-slate-800">입고완료 반품 목록</h2>
+          {!isSearching && availableDates.length > 0 && (
+            <div className="flex items-center justify-center gap-2 text-slate-700">
+              <button
+                className="flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-slate-100"
+                onClick={() => handleDateNavigation('prev')}
+                aria-label="이전 날짜"
+              >
+                ‹
+              </button>
+              <div className="min-w-[7.5rem] text-center text-sm font-semibold">
+                {currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
+                  year: 'numeric',
+                  month: '2-digit',
+                  day: '2-digit'
+                })}
+              </div>
+              <button
+                className="flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-slate-100"
+                onClick={() => handleDateNavigation('next')}
+                aria-label="다음 날짜"
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="mb-3 flex flex-wrap gap-2">
+          <button
+            className="rounded-lg bg-[#16a34a] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#15803d] disabled:opacity-50"
+            onClick={handleDownloadListExcel}
+            disabled={loading || returnState.completedReturns.length === 0}
+          >
+            목록 다운로드
+          </button>
+          <button
+            className="rounded-lg bg-[#8b5cf6] px-3 py-1.5 text-sm font-medium text-white hover:bg-[#7c3aed] disabled:opacity-50"
+            onClick={handleDownloadCompletedExcel}
+            disabled={loading || returnState.completedReturns.length === 0}
+          >
+            셀 복사용 다운로드
+          </button>
         </div>
         
         {/* 검색 영역 */}
-        <div className="flex flex-col md:flex-row mb-4 space-y-2 md:space-y-0 md:space-x-2">
-          <input
-            type="text"
-            placeholder="고객명 또는 주문번호로 검색"
-            className="flex-1 px-4 py-2 border border-gray-300 rounded"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
-          />
-          <button
-            className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded"
-            onClick={handleSearch}
-          >
-            검색
-          </button>
+        <div className="mb-4 flex flex-col gap-2 md:flex-row">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              placeholder="고객명 또는 주문번호로 검색"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 pr-11 text-sm outline-none focus:border-slate-400 focus:bg-white"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSearch()}
+            />
+            <button
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-white"
+              onClick={handleSearch}
+              aria-label="검색"
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+                <path d="M4 6h16M7 12h10M10 18h4" />
+              </svg>
+            </button>
+          </div>
           {isSearching && (
             <button
-              className="px-4 py-2 bg-gray-500 hover:bg-gray-600 text-white rounded"
+              className="rounded-xl bg-slate-500 px-4 py-2 text-sm text-white hover:bg-slate-600"
               onClick={handleCancelSearch}
             >
               검색 취소
             </button>
           )}
         </div>
-        
-        {/* 날짜 이동 UI */}
-        {!isSearching && availableDates.length > 0 && (
-          <div className="flex items-center justify-center mb-4 p-2 bg-gray-100 rounded-md">
-            <button 
-              className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded-l-md font-bold text-[20px]"
-              onClick={() => handleDateNavigation('prev')}
-            >
-              &lt;
-            </button>
-            <div className="mx-3 font-bold text-[20px]">
-              {currentDate && new Date(currentDate).toLocaleDateString('ko-KR', {
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit'
-              })}
-            </div>
-            <button 
-              className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded-r-md font-bold text-[20px]"
-              onClick={() => handleDateNavigation('next')}
-            >
-              &gt;
-            </button>
-          </div>
-        )}
         
         {/* 검색 결과 또는 전체 목록 표시 */}
         {returnState.completedReturns.length > 0 ? (
