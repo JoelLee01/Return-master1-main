@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { addModalToManager, removeModalFromManager } from '@/utils/modalManager';
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss';
 
 // 팝업 컴포넌트를 포털로 렌더링하는 래퍼 컴포넌트
 interface PortalWrapperProps {
@@ -13,6 +14,7 @@ interface PortalWrapperProps {
 const PortalWrapper: React.FC<PortalWrapperProps> = ({ children, isOpen, onClose, zIndex }) => {
   const modalRef = useRef<HTMLDivElement>(null);
   const modalId = useRef<string>(`modal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
+  const backdropDismiss = useBackdropDismiss(modalRef, onClose);
   
   useEffect(() => {
     // 클라이언트 사이드에서만 실행
@@ -77,20 +79,14 @@ const PortalWrapper: React.FC<PortalWrapperProps> = ({ children, isOpen, onClose
     };
   }, [isOpen, onClose]);
   
-  // 모달 외부 클릭 시 닫기
-  const handleBackdropClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (modalRef.current && !modalRef.current.contains(e.target as Node)) {
-      onClose();
-    }
-  };
-  
   if (!isOpen) return null;
   
   // 모달 요소 생성
   const modalElement = (
     <div 
       className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-50"
-      onClick={handleBackdropClick}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
       style={{ 
         position: 'fixed',
         inset: 0,

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from 'react';
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss';
 
 interface NewModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ interface NewModalProps {
 const NewModal: React.FC<NewModalProps> = ({ isOpen, onClose, children, modalId: propModalId }) => {
   const modalId = useRef<string>(propModalId || `modal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
   const modalRef = useRef<HTMLDivElement>(null);
+  const backdropDismiss = useBackdropDismiss(modalRef, onClose);
 
   useEffect(() => {
     if (isOpen) {
@@ -80,11 +82,8 @@ const NewModal: React.FC<NewModalProps> = ({ isOpen, onClose, children, modalId:
   return (
     <div 
       className="fixed inset-0 flex items-center justify-center bg-black bg-opacity-50"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
-      }}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
       style={{ 
         position: 'fixed',
         top: 0,

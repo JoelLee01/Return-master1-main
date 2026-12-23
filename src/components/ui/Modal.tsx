@@ -1,5 +1,6 @@
 import React, { ReactNode, useRef, useEffect } from 'react';
 import { addModalToManager, removeModalFromManager } from '@/utils/modalManager';
+import { useBackdropDismiss } from '@/hooks/useBackdropDismiss';
 
 interface ModalProps {
   isOpen: boolean;
@@ -20,6 +21,11 @@ const Modal: React.FC<ModalProps> = ({
 }) => {
   const modalId = useRef<string>(`modal-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`);
   const modalRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const backdropDismiss = useBackdropDismiss(contentRef, () => {
+    removeModalFromManager(modalId.current);
+    onClose();
+  });
 
   useEffect(() => {
     // 클라이언트 사이드에서만 실행
@@ -38,13 +44,6 @@ const Modal: React.FC<ModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleBackgroundClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.target === e.currentTarget) {
-      removeModalFromManager(modalId.current);
-      onClose();
-    }
-  };
-
   const getMaxWidthClass = () => {
     switch (size) {
       case 'sm': return 'max-w-md';
@@ -58,13 +57,14 @@ const Modal: React.FC<ModalProps> = ({
   return (
     <div 
       className="fixed inset-0 flex items-center justify-center"
-      onClick={handleBackgroundClick}
+      onPointerDown={backdropDismiss.onPointerDown}
+      onClick={backdropDismiss.onClick}
       ref={modalRef}
       style={{ zIndex: zIndex || 10000 }}
     >
       <div className="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm"></div>
       
-      <div className={`relative bg-white rounded-lg shadow-xl ${getMaxWidthClass()} w-full mx-4 overflow-hidden`}>
+      <div ref={contentRef} className={`relative bg-white rounded-lg shadow-xl ${getMaxWidthClass()} w-full mx-4 overflow-hidden`}>
         {/* 헤더 */}
         <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-6 py-4">
           <div className="flex justify-between items-center">
