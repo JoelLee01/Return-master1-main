@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import { ReturnItem, ProductInfo, SmartStoreProductInfo } from '@/types/returns';
 import { normalizeOptionForMatching, optionMatchScoreByGroups, pickBestOptionCandidate } from '@/utils/optionMatching';
+import { isReturnExcelPasswordError, unlockReturnExcelBytes } from '@/utils/returnExcelPassword';
 
 // 엑셀 파일 읽기 함수
 async function readExcelFile(file: File): Promise<any> {
@@ -505,10 +506,11 @@ export async function parseReturnExcel(file: File): Promise<ReturnItem[]> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const data = new Uint8Array(e.target!.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const unlocked = await unlockReturnExcelBytes(data);
+        const workbook = XLSX.read(unlocked, { type: 'array' });
         
         const firstSheetName = workbook.SheetNames[0];
         const worksheet = workbook.Sheets[firstSheetName];
@@ -663,6 +665,10 @@ export async function parseReturnExcel(file: File): Promise<ReturnItem[]> {
         resolve(returnItems);
       } catch (error) {
         console.error('엑셀 파싱 오류:', error);
+        if (isReturnExcelPasswordError(error)) {
+          reject(error);
+          return;
+        }
         reject(new Error('엑셀 파일을 처리하는 중 오류가 발생했습니다.'));
       }
     };
