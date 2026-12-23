@@ -22,28 +22,32 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ko">
-      <body className={`antialiased ${inter.variable} min-h-screen bg-gray-50`}>
+      <body className={`antialiased ${inter.variable} min-h-screen bg-[#f4f6f8]`}>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem disableTransitionOnChange>
           <Providers>
             <GlobalModalContainer>
               <div className="flex min-h-screen flex-col">
-              <header className="sticky top-0 z-50 w-full border-b border-gray-200 bg-white">
-                <div className="container mx-auto flex h-16 items-center px-4 sm:px-6 lg:px-8">
-                  <div className="mr-4 flex">
-                    <a className="flex items-center" href="/">
-                      <span className="text-4xl font-bold">반품 관리 시스템</span>
-                    </a>
-                  </div>
+              <header className="sticky top-0 z-50 w-full bg-[#16324f]">
+                <div className="mx-auto flex h-14 max-w-[1400px] items-center px-4 sm:px-6">
+                  <a className="flex items-center gap-2 text-white" href="/">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-white/10" aria-hidden>
+                      <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        <path d="M4 8.5 12 4l8 4.5v7L12 20l-8-4.5v-7Z" />
+                        <path d="M12 12v8M4 8.5l8 3.5 8-3.5" />
+                      </svg>
+                    </span>
+                    <span className="text-lg font-semibold tracking-tight">반품 관리 시스템</span>
+                  </a>
                 </div>
               </header>
               <main className="flex-1">
-                <div className="container mx-auto px-4 py-6 sm:px-6 lg:px-8">
+                <div className="mx-auto max-w-[1400px] px-4 py-5 sm:px-6">
                   {children}
                 </div>
               </main>
-              <footer className="border-t border-gray-200 bg-white py-4">
-                <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-                  <p className="text-center text-sm text-gray-500">
+              <footer className="py-4">
+                <div className="mx-auto max-w-[1400px] px-4 sm:px-6">
+                  <p className="text-center text-sm text-slate-400">
                     © 2025 반품 관리 시스템. All rights reserved.
                   </p>
                 </div>

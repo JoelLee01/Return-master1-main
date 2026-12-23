@@ -35,7 +35,7 @@
   
   /* 컬럼 너비 설정 (고정값) */
   --column-customerName-width: 80px;
-  --column-orderNumber-width: 125px;
+  --column-orderNumber-width: 168px;
   --column-productName-width: 140px;
   --column-optionName-width: 115px;
   --column-quantity-width: 30px;
@@ -73,9 +73,36 @@
 }
 
 body {
-  background: var(--background);
+  background: #f4f6f8;
   color: var(--foreground);
   font-family: var(--font-sans, Arial, Helvetica, sans-serif);
+}
+
+.return-reason-badge {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.return-reason-badge-change {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.return-reason-badge-defect {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.return-reason-badge-other {
+  background: #f1f5f9;
+  color: #475569;
 }
 
 /* 추가 스타일 */
@@ -404,6 +431,7 @@ td {
   width: var(--column-orderNumber-width);
   min-width: var(--column-orderNumber-width);
   max-width: var(--column-orderNumber-width);
+  white-space: nowrap;
 }
 
 .pending-returns-table th.col-product-name,
@@ -621,12 +649,36 @@ td {
   pointer-events: none;
 }
 
-/* ?ㅻ쪟 ?뚮┝ ??硫붿씤 ?곸뿭 諛곌꼍 ??踰?釉붾쭅??*/
-@keyframes error-blink-bg {
-  0% { opacity: 0.4; }
-  85% { opacity: 0.4; }
-  100% { opacity: 0; }
+@keyframes receive-blink-success {
+  0%, 100% { opacity: 0; }
+  18%, 68% { opacity: 1; }
+  43% { opacity: 0.2; }
 }
-.animate-error-blink-bg {
-  animation: error-blink-bg 1.5s ease-out forwards;
+@keyframes receive-blink-error {
+  0%, 100% { opacity: 0; }
+  18%, 68% { opacity: 0.55; }
+  43% { opacity: 0.12; }
+}
+.animate-receive-blink-success {
+  animation: receive-blink-success 1s ease-in-out forwards;
+}
+.animate-receive-blink-error {
+  animation: receive-blink-error 1s ease-in-out forwards;
+}
+
+@keyframes receive-body-success {
+  0%, 100% { background-color: #f4f6f8; }
+  18%, 68% { background-color: #ecfdf5; }
+  43% { background-color: #f4f6f8; }
+}
+@keyframes receive-body-error {
+  0%, 100% { background-color: #f4f6f8; }
+  18%, 68% { background-color: #f87171; }
+  43% { background-color: #fee2e2; }
+}
+body.receive-flash-success {
+  animation: receive-body-success 1s ease-in-out;
+}
+body.receive-flash-error {
+  animation: receive-body-error 1s ease-in-out;
 }
