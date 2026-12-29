@@ -10,10 +10,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "npx --yes tsx --test tests/supabase-data.test.ts",
     "export": "next build && next export",
     "deploy": "npm run export && gh-pages -d out"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@types/papaparse": "^5.3.15",
     "firebase": "^10.8.0",
     "next": "^16.1.1",

@@ -15,6 +15,7 @@ interface PendingReturnsModalProps {
   onRematchSelected: () => void;
   onItemSelect: (item: ReturnItem, checked: boolean) => void;
   PendingItemsTable: React.ComponentType<{ items: ReturnItem[] }>;
+  readOnly?: boolean;
 }
 
 const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
@@ -27,7 +28,8 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
   onDeleteSelected,
   onRematchSelected,
   onItemSelect,
-  PendingItemsTable
+  PendingItemsTable,
+  readOnly = false,
 }) => {
   return (
          <NewModal isOpen={isOpen} onClose={onClose}>
@@ -60,7 +62,7 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
           >
             새로고침
           </button>
-                     {selectedItems.length > 0 && (
+                     {!readOnly && selectedItems.length > 0 && (
              <>
                <button 
                  className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-md transition-colors"
@@ -76,7 +78,7 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
                </button>
              </>
            )}
-          {selectedItems.length > 0 && (
+          {!readOnly && selectedItems.length > 0 && (
             <button 
               type="button"
               className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-md transition-colors"

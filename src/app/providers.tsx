@@ -2,6 +2,8 @@
 
 import { ReactNode } from 'react';
 import { ReturnProvider } from '@/hooks/useReturnState';
+import { AuthProvider } from '@/lib/auth/AuthProvider';
+import { AuthGate } from '@/components/AuthGate';
 
 interface ProvidersProps {
   children: ReactNode;
@@ -9,8 +11,12 @@ interface ProvidersProps {
 
 export function Providers({ children }: ProvidersProps) {
   return (
-    <ReturnProvider>
-      {children}
-    </ReturnProvider>
+    <AuthProvider>
+      <ReturnProvider>
+        <AuthGate>
+          {children}
+        </AuthGate>
+      </ReturnProvider>
+    </AuthProvider>
   );
-} 
+}
