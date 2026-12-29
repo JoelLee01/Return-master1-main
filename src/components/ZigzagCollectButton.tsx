@@ -211,7 +211,7 @@ export default function ZigzagCollectButton({
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4">
           <div className="mt-16 w-full max-w-sm rounded-lg bg-white p-4 shadow-lg">
             <h2 className="mb-3 text-lg font-semibold">관리자 로그인</h2>
-            <p className="mb-3 text-sm text-gray-600">지그재그 API 수집은 관리자만 사용할 수 있습니다. 서버의 수집 관리자 비밀번호를 입력하세요.</p>
+            <p className="mb-3 text-sm text-gray-600">지그재그 Secret Key가 아니라 관리자 비밀번호를 입력하세요.</p>
             {error && <p className="mb-2 text-sm text-red-700">{error}</p>}
             <input
               type="password"
