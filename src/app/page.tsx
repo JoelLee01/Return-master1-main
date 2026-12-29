@@ -20,8 +20,18 @@ import { canEditData } from '@/lib/auth/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { loadRemoteSnapshot, receiveReturns, saveRemoteSnapshot } from '@/lib/data/returnRepository';
 import { LoginScreen } from '@/components/LoginScreen';
-import { buildBackup, validateBackup } from '@/lib/data/backup';
 import { MigrationPrepPanel } from '@/components/MigrationPrepPanel';
+import { buildBackup, validateBackup } from '@/lib/data/backup';
+import {
+  AUTO_BACKUP_LAST_DATE_KEY,
+  autoBackupFileName,
+  backupNamesToDelete,
+  downloadJsonFile,
+  isFridaySeoul,
+  seoulDateKey,
+  shouldAutoBackup,
+} from '@/lib/data/autoBackup';
+import { applyRestoreChoice, snapshotFromBackup, type RestoreChoice } from '@/lib/data/restoreChoice';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
 import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/utils/smartstore';
 import {
@@ -365,6 +375,9 @@ export default function Home() {
   const [remoteReady, setRemoteReady] = useState(!centralMode);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const autoBackupRanRef = useRef(false);
+  const autoBackupDirRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const [autoBackupFolderReady, setAutoBackupFolderReady] = useState(false);
   const [isReturnDropActive, setIsReturnDropActive] = useState(false);
   // ReturnState를 위한 setter 함수 추가
   const setReturnState = (newState: ReturnState | ((prev: ReturnState) => ReturnState)) => {
@@ -577,6 +590,7 @@ export default function Home() {
         
         dispatch({ type: 'SET_RETURNS', payload: returnData });
         setMessage(`마지막 업데이트: ${new Date(lastUpdated || '').toLocaleString()}`);
+        void maybeRunFridayAutoBackup(returnData, smartStoreProducts);
         
         // 모든 바코드가 있는 항목에 대해 더블체크 실행
         if (products.length > 0 && pendingReturns.length > 0) {
@@ -763,6 +777,7 @@ export default function Home() {
     committedSnapshotRef.current = { state: nextState, smartStoreProducts: snapshot.smartStoreProducts };
     remoteReadyRef.current = true;
     setMessage(`중앙 데이터 조회: 입고전 ${nextState.pendingReturns.length}건, 입고완료 ${nextState.completedReturns.length}건`);
+    void maybeRunFridayAutoBackup(nextState, snapshot.smartStoreProducts);
   };
 
   // 로컬 스토리지 크기 제한을 고려하여 데이터 저장
@@ -4626,7 +4641,73 @@ export default function Home() {
     return item.productName || '상품명 없음';
   };
 
-  // 로컬 데이터 백업 함수 (Firebase 대신)
+  const currentSnapshot = () => ({
+    pendingReturns: returnState.pendingReturns,
+    completedReturns: returnState.completedReturns,
+    products: returnState.products,
+    smartStoreProducts: smartStoreProductsRef.current,
+  });
+
+  const maybeRunFridayAutoBackup = async (
+    data: ReturnState,
+    smartStore: SmartStoreProductInfo[]
+  ) => {
+    if (typeof window === 'undefined' || autoBackupRanRef.current) return;
+    const lastDate = localStorage.getItem(AUTO_BACKUP_LAST_DATE_KEY);
+    if (!shouldAutoBackup(new Date(), lastDate)) return;
+    autoBackupRanRef.current = true;
+
+    const backup = buildBackup({
+      pendingReturns: data.pendingReturns,
+      completedReturns: data.completedReturns,
+      products: data.products,
+      smartStoreProducts: smartStore,
+      sourceLabel: profile?.email || 'local-pc',
+    });
+    const fileName = autoBackupFileName();
+    const dir = autoBackupDirRef.current;
+    if (dir) {
+      const fileHandle = await dir.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(backup, null, 2));
+      await writable.close();
+      const names: string[] = [];
+      const entries = dir as FileSystemDirectoryHandle & { values: () => AsyncIterable<{ kind: string; name: string }> };
+      for await (const entry of entries.values()) {
+        if (entry.kind === 'file' && entry.name.includes('자동백업')) names.push(entry.name);
+      }
+      for (const extra of backupNamesToDelete(names)) {
+        await dir.removeEntry(extra);
+      }
+      localStorage.setItem(AUTO_BACKUP_LAST_DATE_KEY, seoulDateKey());
+      setMessage(`금요일 자동 백업을 폴더에 저장했습니다. 최근 12개만 보관합니다. 입고전 ${backup.counts.pendingReturns}건, 입고완료 ${backup.counts.completedReturns}건`);
+      return;
+    }
+
+    downloadJsonFile(fileName, backup);
+    localStorage.setItem(AUTO_BACKUP_LAST_DATE_KEY, seoulDateKey());
+    setMessage(`금요일 자동 백업을 내려받았습니다. 폴더를 선택하면 최근 12개를 자동 보관합니다.`);
+  };
+
+  const handlePickAutoBackupFolder = async () => {
+    const picker = window as Window & {
+      showDirectoryPicker?: (options?: { id?: string; mode?: 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
+    };
+    if (!picker.showDirectoryPicker) {
+      setMessage('이 브라우저는 폴더 저장을 지원하지 않습니다. 금요일 자동 백업은 다운로드로 저장됩니다.');
+      return;
+    }
+    try {
+      const dir = await picker.showDirectoryPicker({ id: 'return-auto-backup', mode: 'readwrite' });
+      autoBackupDirRef.current = dir;
+      setAutoBackupFolderReady(true);
+      setMessage('자동 백업 폴더를 선택했습니다. 금요일 첫 접속 때 최근 12개를 이 폴더에 보관합니다.');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setMessage('자동 백업 폴더를 선택하지 못했습니다. 다운로드 방식으로 저장합니다.');
+    }
+  };
+
   const handleBackupData = () => {
     setLoading(true);
     setMessage('데이터를 백업 중입니다...');
@@ -4636,21 +4717,11 @@ export default function Home() {
         pendingReturns: returnState.pendingReturns,
         completedReturns: returnState.completedReturns,
         products: returnState.products,
-        smartStoreProducts,
+        smartStoreProducts: smartStoreProductsRef.current,
         sourceLabel: profile?.email || 'local-pc',
       });
-      
-      // JSON 파일로 다운로드
-      const dataStr = JSON.stringify(backupData, null, 2);
-      const dataBlob = new Blob([dataStr], {type: 'application/json'});
-      const url = URL.createObjectURL(dataBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `반품데이터_백업_${new Date().toISOString().split('T')[0]}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
-      
-      setMessage('데이터 백업이 완료되었습니다. 다운로드 폴더를 확인하세요.');
+      downloadJsonFile(`반품데이터_백업_${new Date().toISOString().split('T')[0]}.json`, backupData);
+      setMessage(`데이터 백업이 완료되었습니다. 입고전 ${backupData.counts.pendingReturns}건, 입고완료 ${backupData.counts.completedReturns}건, 상품 ${backupData.counts.products}건, 스마트스토어 ${backupData.counts.smartStoreProducts}건`);
     } catch (error) {
       console.error('백업 오류:', error);
       setMessage('데이터 백업 중 오류가 발생했습니다.');
@@ -4659,7 +4730,41 @@ export default function Home() {
     }
   };
 
-  // 데이터 복원 함수
+  const applyRestoredSnapshot = async (
+    incoming: ReturnState,
+    smartStore: SmartStoreProductInfo[],
+    exportDate: string
+  ) => {
+    const previous = currentSnapshot();
+    try {
+      if (centralMode) {
+        const saved = await persistBusinessData(incoming, smartStore);
+        if (!saved) {
+          dispatch({ type: 'SET_RETURNS', payload: previous });
+          setSmartStoreProducts(previous.smartStoreProducts);
+          setMessage('복원에 실패해 기존 데이터를 유지합니다.');
+          return;
+        }
+      } else {
+        const saved = saveLocalData(incoming);
+        if (!saved) {
+          dispatch({ type: 'SET_RETURNS', payload: previous });
+          setSmartStoreProducts(previous.smartStoreProducts);
+          setMessage('복원에 실패해 기존 데이터를 유지합니다.');
+          return;
+        }
+        localStorage.setItem('smartStoreProducts', JSON.stringify(smartStore));
+      }
+      dispatch({ type: 'SET_RETURNS', payload: incoming });
+      setSmartStoreProducts(smartStore);
+      setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(exportDate).toLocaleString()})`);
+    } catch (error) {
+      dispatch({ type: 'SET_RETURNS', payload: previous });
+      setSmartStoreProducts(previous.smartStoreProducts);
+      setMessage(`복원에 실패해 기존 데이터를 유지합니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
+    }
+  };
+
   const handleRestoreData = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!requireEdit()) {
       e.target.value = '';
@@ -4669,81 +4774,53 @@ export default function Home() {
     if (!file) return;
     
     setLoading(true);
-    setMessage('백업 데이터를 복원 중입니다...');
+    setMessage('백업 데이터를 확인 중입니다...');
     
     const reader = new FileReader();
     reader.onload = (event) => {
-      try {
-        const checked = validateBackup(JSON.parse(event.target?.result as string));
-        if (!checked.ok) {
-          throw new Error(checked.error);
-        }
-        const backupData = checked.backup;
+      void (async () => {
+        try {
+          const checked = validateBackup(JSON.parse(event.target?.result as string));
+          if (!checked.ok) {
+            throw new Error(checked.error);
+          }
+          const backupData = checked.backup;
+          downloadJsonFile(
+            `반품데이터_복원전_백업_${new Date().toISOString().split('T')[0]}.json`,
+            buildBackup({
+              ...currentSnapshot(),
+              sourceLabel: profile?.email || 'local-pc',
+            })
+          );
 
-        const currentBackup = buildBackup({
-          pendingReturns: returnState.pendingReturns,
-          completedReturns: returnState.completedReturns,
-          products: returnState.products,
-          smartStoreProducts,
-          sourceLabel: profile?.email || 'local-pc',
-        });
-        const currentBlob = new Blob([JSON.stringify(currentBackup, null, 2)], { type: 'application/json' });
-        const currentUrl = URL.createObjectURL(currentBlob);
-        const currentLink = document.createElement('a');
-        currentLink.href = currentUrl;
-        currentLink.download = `반품데이터_복원전_백업_${new Date().toISOString().split('T')[0]}.json`;
-        currentLink.click();
-        URL.revokeObjectURL(currentUrl);
-
-        if (!confirm(`복원하면 현재 데이터가 백업 파일로 바뀝니다. 복원 전 백업을 내려받았습니다. 입고전 ${backupData.counts.pendingReturns}건, 입고완료 ${backupData.counts.completedReturns}건을 복원할까요?`)) {
-          setMessage('데이터 복원을 취소했습니다.');
-          return;
+          const replace = window.confirm(
+            `복원 전 백업을 내려받았습니다. 입고전 ${backupData.counts.pendingReturns}건, 입고완료 ${backupData.counts.completedReturns}건, 상품 ${backupData.counts.products}건, 스마트스토어 ${backupData.counts.smartStoreProducts}건입니다.\n\n확인: 전체 교체\n취소: 기존 데이터 유지`
+          );
+          const choice: RestoreChoice = replace ? 'replace' : 'keep';
+          const current = currentSnapshot();
+          const incoming = snapshotFromBackup(backupData, current.smartStoreProducts);
+          const result = applyRestoreChoice(current, incoming, choice);
+          if (!result.applied) {
+            setMessage('기존 데이터를 유지합니다. 복원하지 않았습니다.');
+            return;
+          }
+          await applyRestoredSnapshot({
+            pendingReturns: result.next.pendingReturns,
+            completedReturns: result.next.completedReturns,
+            products: result.next.products,
+          }, result.next.smartStoreProducts, backupData.exportDate);
+        } catch (error) {
+          console.error('복원 오류:', error);
+          setMessage(`데이터 복원 중 오류가 발생했습니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
+        } finally {
+          setLoading(false);
+          e.target.value = '';
         }
-        
-        const restoredData: ReturnState = {
-          pendingReturns: backupData.pendingReturns || [],
-          completedReturns: backupData.completedReturns || [],
-          products: backupData.products || []
-        };
-
-        if (centralMode) {
-          void persistBusinessData(restoredData, backupData.smartStoreProducts).then((saved) => {
-            if (!saved) return;
-            dispatch({ type: 'SET_RETURNS', payload: restoredData });
-            setSmartStoreProducts(backupData.smartStoreProducts);
-            setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(backupData.exportDate).toLocaleString()})`);
-          });
-          return;
-        }
-        
-        dispatch({ type: 'SET_RETURNS', payload: restoredData });
-        saveLocalData(restoredData);
-        if (backupData.smartStoreProducts.length > 0) {
-          setSmartStoreProducts(backupData.smartStoreProducts);
-          localStorage.setItem('smartStoreProducts', JSON.stringify(backupData.smartStoreProducts));
-        }
-        
-        const exportDate = new Date(backupData.exportDate).toLocaleString();
-        setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${exportDate})`);
-        
-        console.log('데이터 복원 완료:', {
-          pendingReturns: restoredData.pendingReturns.length,
-          completedReturns: restoredData.completedReturns.length,
-          products: restoredData.products.length,
-          backupDate: exportDate
-        });
-        
-      } catch (error) {
-        console.error('복원 오류:', error);
-        setMessage(`데이터 복원 중 오류가 발생했습니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
-      } finally {
-        setLoading(false);
-        e.target.value = ''; // 파일 입력 초기화
-      }
+      })();
     };
     
     reader.onerror = () => {
-      setMessage('파일을 읽는 중 오류가 발생했습니다.');
+      setMessage('파일을 읽는 중 오류가 발생했습니다. 기존 데이터를 유지합니다.');
       setLoading(false);
       e.target.value = '';
     };
@@ -5848,6 +5925,16 @@ export default function Home() {
         >
           데이터 백업
         </button>
+        <button
+          className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+          onClick={() => void handlePickAutoBackupFolder()}
+          disabled={loading}
+        >
+          {autoBackupFolderReady ? '자동 백업 폴더 선택됨' : '자동 백업 폴더 선택'}
+        </button>
+        {isFridaySeoul() && (
+          <span className="self-center text-xs text-slate-500">오늘은 금요일 자동 백업일입니다. 최근 12개만 보관합니다.</span>
+        )}
         <label
           className={`rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 ${canEdit ? 'cursor-pointer hover:bg-slate-50' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="restoreFile"

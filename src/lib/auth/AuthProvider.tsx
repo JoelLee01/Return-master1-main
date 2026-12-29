@@ -107,7 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
       if (signInError) {
         setError('관리자 아이디 또는 비밀번호가 올바르지 않습니다.');
-        throw signInError;
+        throw new Error('관리자 아이디 또는 비밀번호가 올바르지 않습니다.');
       }
       const nextProfile = data.user ? await loadProfile(data.user.id) : null;
       if (!nextProfile || nextProfile.role !== 'admin') {

@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "npx --yes tsx --test tests/supabase-data.test.ts",
+    "test": "npx --yes tsx --test tests/supabase-data.test.ts tests/auto-backup.test.ts",
     "export": "next build && next export",
     "deploy": "npm run export && gh-pages -d out"
   },
@@ -35,6 +35,7 @@
     "eslint": "^8.56.0",
     "eslint-config-next": "15.0.0",
     "officecrypto-tool": "^0.0.19",
+    "pg": "^8.23.1",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "typescript": "5.8.2"

@@ -47,6 +47,22 @@ test('반품 필드는 저장 후에도 유지된다', () => {
   assert.equal(restored.completedAt?.toISOString(), '2026-12-29T00:00:00.000Z');
 });
 
+test('기존 1.0 백업은 스마트스토어 없이도 복원 검증을 통과한다', () => {
+  const legacy = {
+    pendingReturns: [sample()],
+    completedReturns: [],
+    products: [],
+    exportDate: '2026-12-29T00:00:00.000Z',
+    version: '1.0',
+  };
+  const checked = validateBackup(legacy);
+  assert.equal(checked.ok, true);
+  if (checked.ok) {
+    assert.equal(checked.backup.smartStoreProducts.length, 0);
+    assert.equal(checked.backup.pendingReturns.length, 1);
+  }
+});
+
 test('백업은 스마트스토어 목록과 무결성 값을 포함한다', () => {
   const backup = buildBackup({
     pendingReturns: [sample()],
@@ -98,6 +114,7 @@ test('관리자 아이디는 Auth 이메일로만 연결하고 비밀번호를 �
   assert.equal(resolveAdminAuthEmail('ADMIN', ''), null);
   const source = readFileSync(new URL('../src/lib/auth/adminLogin.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /1234/);
+  assert.doesNotMatch(source, /123456/);
 });
 
 test('마이그레이션 SQL은 공개 조회와 관리자 쓰기를 분리하고 입고 이력을 두지 않는다', () => {
