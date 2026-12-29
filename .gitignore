@@ -5,3 +5,7 @@
 .DS_Store
 
 .vercel
+
+# Zigzag Open API local credentials (never commit)
+scripts/zigzag-api-check/.env
+scripts/zigzag-api-check/.env.local
