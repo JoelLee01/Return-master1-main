@@ -1,6 +1,9 @@
+export type CollectMarketplaceId = 'zigzag' | 'smartstore';
+
 export interface ReturnItem {
   id: string;
   customerName: string;
+  customerPhone?: string;
   orderNumber: string;
   productName: string;
   purchaseName?: string;
@@ -8,6 +11,7 @@ export interface ReturnItem {
   quantity: number;
   returnTrackingNumber: string;
   pickupTrackingNumber?: string;  // 수거송장번호 추가
+  pickupShippingCompany?: string;
   returnReason: string;
   barcode: string;
   zigzagProductCode: string;
@@ -21,6 +25,14 @@ export interface ReturnItem {
   matchType?: string;    // 상품 매칭 방식 (예: '상품명 완전일치', '유사도 매칭' 등)
   matchedProductName?: string; // 매칭된 상품 이름
   matchedProductOption?: string; // 매칭된 상품 옵션명
+  /** API 수집 판매처. 스마트스토어는 확장용이며 이 PR에서 수집하지 않는다. */
+  marketplace?: CollectMarketplaceId;
+  marketplaceClaimId?: string;
+  productOrderNumber?: string;
+  marketplaceStatus?: string;
+  collectStatus?: string;
+  requestedAt?: string;
+  claimType?: 'RETURN' | 'EXCHANGE';
 }
 
 export interface ProductInfo {

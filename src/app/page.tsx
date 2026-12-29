@@ -28,6 +28,7 @@ import {
   letterSizesConflict
 } from '@/utils/optionMatching';
 import { utils, read } from 'xlsx';
+import ZigzagCollectButton from '@/components/ZigzagCollectButton';
 
 // 전역 오류 처리기 재정의를 방지하는 원본 콘솔 메서드 보존
 const originalConsoleError = console.error;
@@ -5416,6 +5417,26 @@ export default function Home() {
         />
       )}
       <div className="relative z-10">
+      <div className="mb-3 flex justify-end">
+        <ZigzagCollectButton
+          pendingReturns={returnState.pendingReturns}
+          completedReturns={returnState.completedReturns}
+          onRegistered={(pendingReturns, newItems, nextMessage) => {
+            const next = { ...returnState, pendingReturns };
+            dispatch({
+              type: 'SET_RETURNS',
+              payload: next,
+            });
+            setMessage(nextMessage);
+            persistAfterUiUpdate(next, nextMessage);
+            if (newItems.length > 0) {
+              setTimeout(() => {
+                autoProcessUploadedData(newItems);
+              }, 300);
+            }
+          }}
+        />
+      </div>
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
         <div className={`mb-4 rounded-2xl px-4 py-3 text-sm md:text-base ${

@@ -11,7 +11,9 @@
     "start": "next start",
     "lint": "next lint",
     "export": "next build && next export",
-    "deploy": "npm run export && gh-pages -d out"
+    "deploy": "npm run export && gh-pages -d out",
+    "verify:zigzag-collect": "node --import tsx scripts/verify-zigzag-collect.mjs",
+    "verify:option-matching": "node scripts/verify-option-matching-rules.mjs"
   },
   "dependencies": {
     "@types/papaparse": "^5.3.15",
@@ -35,6 +37,7 @@
     "officecrypto-tool": "^0.0.19",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
+    "tsx": "^4.21.0",
     "typescript": "5.8.2"
   }
 }

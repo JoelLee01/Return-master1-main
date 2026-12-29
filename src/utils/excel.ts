@@ -1,7 +1,6 @@
 import * as XLSX from 'xlsx';
 import { ReturnItem, ProductInfo, SmartStoreProductInfo } from '@/types/returns';
 import { normalizeOptionForMatching, optionMatchScoreByGroups, pickBestOptionCandidate } from '@/utils/optionMatching';
-import { isReturnExcelPasswordError, unlockReturnExcelBytes } from '@/utils/returnExcelPassword';
 
 // 엑셀 파일 읽기 함수
 async function readExcelFile(file: File): Promise<any> {
@@ -507,6 +506,7 @@ export async function parseReturnExcel(file: File): Promise<ReturnItem[]> {
     const reader = new FileReader();
     
     reader.onload = async (e) => {
+      const { isReturnExcelPasswordError, unlockReturnExcelBytes } = await import('@/utils/returnExcelPassword');
       try {
         const data = new Uint8Array(e.target!.result as ArrayBuffer);
         const unlocked = await unlockReturnExcelBytes(data);
