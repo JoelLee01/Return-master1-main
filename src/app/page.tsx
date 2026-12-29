@@ -22,7 +22,6 @@ import { loadRemoteSnapshot, receiveReturns, replaceRemoteSnapshot, saveRemoteSn
 import { formatPersistError, restoreFailureMessage } from '@/lib/data/persistError';
 import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
 import { shouldSkipRemotePersist } from '@/lib/data/snapshotFingerprint';
-import { LoginScreen } from '@/components/LoginScreen';
 import { buildBackup, validateBackup } from '@/lib/data/backup';
 import {
   AUTO_BACKUP_LAST_DATE_KEY,
@@ -370,7 +369,7 @@ function validateKeywordSimilarity(s1: string, s2: string): boolean {
 
 export default function Home() {
   const { state: returnState, dispatch } = useReturnState();
-  const { configured, role, profile, signOut } = useAuth();
+  const { configured, role, profile } = useAuth();
   const centralMode = configured && isSupabaseConfigured();
   const canEdit = !centralMode || canEditData(role);
   const [remoteLoadFailed, setRemoteLoadFailed] = useState(false);
@@ -420,6 +419,7 @@ export default function Home() {
   const [smartStoreProducts, setSmartStoreProducts] = useState<SmartStoreProductInfo[]>([]);
   const smartStoreProductsRef = useRef<SmartStoreProductInfo[]>([]);
   const committedSnapshotRef = useRef<{ state: ReturnState; smartStoreProducts: SmartStoreProductInfo[] } | null>(null);
+  const handleRefreshRef = useRef<() => void>(() => {});
   const remoteReadyRef = useRef(false);
   smartStoreProductsRef.current = smartStoreProducts;
   const [smartStoreLoading, setSmartStoreLoading] = useState(false);
@@ -913,6 +913,14 @@ export default function Home() {
       return () => clearTimeout(timer);
     }
   }, [returnState, smartStoreProducts, autoSaveLocalData, centralMode, canEdit]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      handleRefreshRef.current();
+    };
+    window.addEventListener('central-data-refresh', onRefresh);
+    return () => window.removeEventListener('central-data-refresh', onRefresh);
+  }, []);
 
   // 스토리지 정리 함수
   const clearStorageIfNeeded = () => {
@@ -3899,6 +3907,7 @@ export default function Home() {
       setLoading(false);
     }
   };
+  handleRefreshRef.current = handleRefresh;
   
   // 개별 아이템으로 변환하는 함수 (그룹화 제거)
   const getIndividualItems = (items: ReturnItem[]) => {
@@ -5805,30 +5814,6 @@ export default function Home() {
         />
       )}
       <div className="relative z-10">
-      {centralMode && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
-          <span>{role === 'admin' ? `${profile?.email} · 관리자` : '공개 조회 · 관리자 로그인 전 수정 불가'}</span>
-          <div className="flex flex-wrap items-end gap-2">
-            {role !== 'admin' && <LoginScreen />}
-            <button
-              type="button"
-              className="rounded-full border border-slate-200 px-3 py-1.5"
-              onClick={() => void handleRefresh()}
-            >
-              최신 데이터 새로고침
-            </button>
-            {role === 'admin' && (
-              <button
-                type="button"
-                className="rounded-full border border-slate-200 px-3 py-1.5"
-                onClick={() => void signOut()}
-              >
-                로그아웃
-              </button>
-            )}
-          </div>
-        </div>
-      )}
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
         <div className={`mb-4 rounded-2xl px-4 py-3 text-sm md:text-base ${

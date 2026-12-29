@@ -25,38 +25,36 @@ export function LoginScreen() {
   };
 
   return (
-    <form className="flex flex-wrap items-end gap-2" onSubmit={onSubmit}>
-      <label className="text-xs text-slate-600">
-        관리자 아이디
-        <input
-          type="text"
-          value={loginId}
-          onChange={(event) => setLoginId(event.target.value)}
-          className="mt-1 block rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-          autoComplete="username"
-          required
-        />
-      </label>
-      <label className="text-xs text-slate-600">
-        비밀번호
-        <input
-          type="password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className="mt-1 block rounded-lg border border-slate-200 px-2 py-1.5 text-sm"
-          autoComplete="current-password"
-          required
-        />
-      </label>
+    <form className="relative flex items-center gap-1" onSubmit={onSubmit}>
+      <input
+        type="text"
+        value={loginId}
+        onChange={(event) => setLoginId(event.target.value)}
+        className="h-7 w-[7.25rem] rounded-md border-0 bg-white px-2 text-xs text-slate-800 outline-none"
+        autoComplete="username"
+        placeholder="아이디"
+        aria-label="관리자 아이디"
+        required
+      />
+      <input
+        type="password"
+        value={password}
+        onChange={(event) => setPassword(event.target.value)}
+        className="h-7 w-[7.25rem] rounded-md border-0 bg-white px-2 text-xs text-slate-800 outline-none"
+        autoComplete="current-password"
+        placeholder="비밀번호"
+        aria-label="비밀번호"
+        required
+      />
       <button
         type="submit"
         disabled={submitting}
-        className="rounded-lg bg-[#16324f] px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-60"
+        className="h-7 shrink-0 rounded-md bg-white px-2 text-xs font-semibold text-[#16324f] disabled:opacity-60"
       >
-        {submitting ? '로그인 중...' : '관리자 로그인'}
+        {submitting ? '...' : '로그인'}
       </button>
       {(localError || error) && (
-        <p className="w-full text-xs text-rose-700">{localError || error}</p>
+        <p className="absolute right-0 top-full z-50 mt-1 whitespace-nowrap rounded-md bg-white px-2 py-1 text-[11px] text-rose-700 shadow">{localError || error}</p>
       )}
     </form>
   );
