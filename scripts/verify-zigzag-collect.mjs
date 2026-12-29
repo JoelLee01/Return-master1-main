@@ -37,6 +37,15 @@ function loadLocalEnv() {
 async function main() {
   loadLocalEnv();
 
+  const sessionMod = await import('../src/zigzag/session.ts');
+  const previousPassword = process.env.ZIGZAG_COLLECT_PASSWORD;
+  process.env.ZIGZAG_COLLECT_PASSWORD = 'fixture-pass';
+  assert(sessionMod.passwordMatches('fixture-pass'), 'matching password is accepted');
+  assert(!sessionMod.passwordMatches('wrong-pass'), 'wrong password is rejected');
+  process.env.ZIGZAG_COLLECT_PASSWORD = '';
+  assert(!sessionMod.passwordMatches('fixture-pass'), 'missing server password is rejected');
+  if (previousPassword) process.env.ZIGZAG_COLLECT_PASSWORD = previousPassword;
+
   const mapper = await import('../src/zigzag/map.ts');
   const apply = await import('../src/zigzag/apply.ts');
   const windowing = await import('../src/zigzag/window.ts');
