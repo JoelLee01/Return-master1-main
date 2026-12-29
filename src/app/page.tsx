@@ -21,6 +21,7 @@ import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { loadRemoteSnapshot, receiveReturns, replaceRemoteSnapshot, saveRemoteSnapshot } from '@/lib/data/returnRepository';
 import { formatPersistError, restoreFailureMessage } from '@/lib/data/persistError';
 import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
+import { shouldSkipRemotePersist } from '@/lib/data/snapshotFingerprint';
 import { LoginScreen } from '@/components/LoginScreen';
 import { MigrationPrepPanel } from '@/components/MigrationPrepPanel';
 import { buildBackup, validateBackup } from '@/lib/data/backup';
@@ -741,6 +742,15 @@ export default function Home() {
     if (!canEdit) {
       setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
       return false;
+    }
+    const incomingSnapshot = {
+      pendingReturns: data.pendingReturns || [],
+      completedReturns: data.completedReturns || [],
+      products: data.products || [],
+      smartStoreProducts: smartStore,
+    };
+    if (shouldSkipRemotePersist(incomingSnapshot, committedSnapshotRef.current)) {
+      return true;
     }
     try {
       const savedSnapshot = await saveRemoteSnapshot({
@@ -3675,18 +3685,19 @@ export default function Home() {
 
     if (centralMode) {
       const snapshot = await loadRemoteSnapshot();
-      storedPendingReturns = snapshot.pendingReturns;
-      storedCompletedReturns = snapshot.completedReturns;
-      storedProducts = snapshot.products;
-      storedSmartStoreProducts = snapshot.smartStoreProducts;
-      committedSnapshotRef.current = {
-        state: {
-          pendingReturns: storedPendingReturns,
-          completedReturns: storedCompletedReturns,
-          products: storedProducts,
-        },
-        smartStoreProducts: storedSmartStoreProducts,
+      const nextState: ReturnState = {
+        pendingReturns: snapshot.pendingReturns,
+        completedReturns: snapshot.completedReturns,
+        products: snapshot.products,
       };
+      dispatch({ type: 'SET_RETURNS', payload: nextState });
+      setSmartStoreProducts(snapshot.smartStoreProducts);
+      committedSnapshotRef.current = {
+        state: nextState,
+        smartStoreProducts: snapshot.smartStoreProducts,
+      };
+      setMessage(`최신 데이터 조회: 입고전 ${nextState.pendingReturns.length}건, 입고완료 ${nextState.completedReturns.length}건`);
+      return;
     } else {
       storedPendingReturns = loadCompressedData('pendingReturns');
       storedCompletedReturns = loadCompressedData('completedReturns');

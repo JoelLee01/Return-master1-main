@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "npx --yes tsx --test tests/supabase-data.test.ts tests/auto-backup.test.ts tests/unicode-restore.test.ts",
+    "test": "npx --yes tsx --test tests/supabase-data.test.ts tests/auto-backup.test.ts tests/unicode-restore.test.ts tests/soft-delete-refresh.test.ts",
     "export": "next build && next export",
     "deploy": "npm run export && gh-pages -d out"
   },

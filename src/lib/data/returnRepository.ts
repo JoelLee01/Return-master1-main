@@ -14,6 +14,7 @@ import {
 import { PersistStageError, formatPersistError } from '@/lib/data/persistError';
 import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
 import { containsUnpairedSurrogatesDeep } from '@/lib/data/unicodeId';
+import { chunkIdsForInFilter } from '@/lib/data/inFilter';
 
 export interface DataSnapshot extends ReturnState {
   smartStoreProducts: SmartStoreProductInfo[];
@@ -125,7 +126,7 @@ async function softDeleteMissing(table: string, keepIds: Set<string>, writer: Sn
   if (removed.length === 0) return;
 
   const deletedAt = new Date().toISOString();
-  const groups = chunk(removed, CHUNK_SIZE);
+  const groups = chunkIdsForInFilter(removed);
   for (let index = 0; index < groups.length; index += 1) {
     const group = groups[index];
     try {
