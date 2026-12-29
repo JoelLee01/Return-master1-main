@@ -32,7 +32,7 @@ async function runOne(
     startedAt,
   };
 
-  if (!encrypted) {
+  if (!encrypted && marketplace !== 'zigzag') {
     return {
       ...base,
       status: 'failed',
@@ -43,7 +43,7 @@ async function runOne(
   }
 
   try {
-    const credentials = decryptCredentials(encrypted);
+    const credentials = encrypted ? decryptCredentials(encrypted) : {};
     const connector = getConnector(marketplace);
     if (mode === 'products') {
       if (!connector.syncProducts) {

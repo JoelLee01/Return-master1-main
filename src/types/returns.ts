@@ -26,6 +26,10 @@ export interface ReturnItem {
   productOrderNumber?: string;
   marketplaceStatus?: string;
   collectStatus?: string;
+  customerPhone?: string;
+  requestedAt?: string;
+  claimType?: 'RETURN' | 'EXCHANGE';
+  pickupShippingCompany?: string;
 }
 
 export interface ProductInfo {

@@ -85,6 +85,51 @@ function uncertainMatch(existing: ReturnItem, incoming: NormalizedReturn): boole
   return nameMatch || optionMatch;
 }
 
+function nextPickup(existing: ReturnItem, incoming: NormalizedReturn): { value: string; changed: boolean } {
+  const incomingPickup = incoming.pickupTrackingNumber || '';
+  const existingPickup = existing.pickupTrackingNumber || '';
+  if (incoming.marketplace === 'zigzag') {
+    if (incomingPickup && incomingPickup !== existingPickup) {
+      return { value: incomingPickup, changed: true };
+    }
+    return { value: existingPickup, changed: false };
+  }
+  if (!existingPickup && incomingPickup) {
+    return { value: incomingPickup, changed: true };
+  }
+  return { value: existingPickup, changed: false };
+}
+
+function mergeExistingReturn(existing: ReturnItem, incoming: NormalizedReturn, pickupOnly: boolean): ReturnItem {
+  const pickup = nextPickup(existing, incoming);
+  if (pickupOnly) {
+    return {
+      ...existing,
+      pickupTrackingNumber: pickup.value,
+    };
+  }
+  return {
+    ...existing,
+    pickupTrackingNumber: pickup.value,
+    marketplace: existing.marketplace || incoming.marketplace,
+    marketplaceClaimId: existing.marketplaceClaimId || incoming.claimId,
+    productOrderNumber: existing.productOrderNumber || incoming.productOrderNumber,
+    marketplaceStatus: incoming.marketplaceStatus || existing.marketplaceStatus,
+    collectStatus: incoming.collectStatus || existing.collectStatus,
+    detailReason: existing.detailReason || incoming.detailReason,
+    customProductCode: existing.customProductCode || incoming.customProductCode,
+    zigzagProductCode: existing.zigzagProductCode || incoming.customProductCode || '',
+    barcode: existing.barcode,
+    quantity: existing.quantity,
+    status: existing.status,
+    completedAt: existing.completedAt,
+    customerPhone: existing.customerPhone || incoming.customerPhone,
+    requestedAt: existing.requestedAt || incoming.requestedAt,
+    claimType: existing.claimType || incoming.claimType,
+    pickupShippingCompany: existing.pickupShippingCompany || incoming.pickupShippingCompany,
+  };
+}
+
 function reviewOf(incoming: NormalizedReturn, reason: string, candidates: ReturnItem[]): MatchReviewItem {
   return {
     reason,
@@ -141,26 +186,13 @@ export function applyCollectedReturns(
         duplicateCount += 1;
         continue;
       }
-      const changed =
-        (!existing.pickupTrackingNumber && Boolean(incoming.pickupTrackingNumber)) ||
+      const pickupOnly = incoming.marketplace === 'zigzag';
+      const pickup = nextPickup(existing, incoming);
+      const changed = pickup.changed || (!pickupOnly && (
         (incoming.marketplaceStatus && incoming.marketplaceStatus !== existing.marketplaceStatus) ||
-        (!existing.marketplaceClaimId && Boolean(incoming.claimId));
-      nextPending[pendingMarketIndex] = {
-        ...existing,
-        pickupTrackingNumber: existing.pickupTrackingNumber || incoming.pickupTrackingNumber,
-        marketplace: existing.marketplace || incoming.marketplace,
-        marketplaceClaimId: existing.marketplaceClaimId || incoming.claimId,
-        productOrderNumber: existing.productOrderNumber || incoming.productOrderNumber,
-        marketplaceStatus: incoming.marketplaceStatus || existing.marketplaceStatus,
-        collectStatus: incoming.collectStatus || existing.collectStatus,
-        detailReason: existing.detailReason || incoming.detailReason,
-        customProductCode: existing.customProductCode || incoming.customProductCode,
-        zigzagProductCode: existing.zigzagProductCode || incoming.customProductCode || '',
-        barcode: existing.barcode,
-        quantity: existing.quantity,
-        status: existing.status,
-        completedAt: existing.completedAt,
-      };
+        (!existing.marketplaceClaimId && Boolean(incoming.claimId))
+      ));
+      nextPending[pendingMarketIndex] = mergeExistingReturn(existing, incoming, pickupOnly);
       if (changed) updatedCount += 1;
       else duplicateCount += 1;
       continue;
@@ -175,21 +207,16 @@ export function applyCollectedReturns(
         duplicateCount += 1;
         continue;
       }
-      nextPending[index] = {
-        ...existing,
-        pickupTrackingNumber: existing.pickupTrackingNumber || incoming.pickupTrackingNumber,
-        marketplace: incoming.marketplace,
-        marketplaceClaimId: incoming.claimId,
-        productOrderNumber: incoming.productOrderNumber,
-        marketplaceStatus: incoming.marketplaceStatus || existing.marketplaceStatus,
-        collectStatus: incoming.collectStatus || existing.collectStatus,
-        detailReason: existing.detailReason || incoming.detailReason,
-        customProductCode: existing.customProductCode || incoming.customProductCode,
-        zigzagProductCode: existing.zigzagProductCode || incoming.customProductCode || '',
-        barcode: existing.barcode,
-        quantity: existing.quantity,
-        status: existing.status,
-      };
+      nextPending[index] = mergeExistingReturn(existing, incoming, false);
+      if (incoming.marketplace === 'zigzag') {
+        nextPending[index] = {
+          ...nextPending[index],
+          marketplace: incoming.marketplace,
+          marketplaceClaimId: incoming.claimId,
+          productOrderNumber: incoming.productOrderNumber,
+          claimType: incoming.claimType,
+        };
+      }
       updatedCount += 1;
       continue;
     }
@@ -207,12 +234,14 @@ export function applyCollectedReturns(
     nextPending.push({
       id: generateReturnItemId(incoming.orderNumber, incoming.productName, incoming.optionName, incoming.quantity),
       customerName: incoming.customerName || '',
+      customerPhone: incoming.customerPhone,
       orderNumber: incoming.orderNumber,
       productName: incoming.productName,
       optionName: incoming.optionName || '',
       quantity: incoming.quantity || 1,
       returnTrackingNumber: '',
       pickupTrackingNumber: incoming.pickupTrackingNumber || '',
+      pickupShippingCompany: incoming.pickupShippingCompany,
       returnReason: incoming.returnReason || '',
       barcode: '',
       zigzagProductCode: incoming.customProductCode || '',
@@ -224,6 +253,8 @@ export function applyCollectedReturns(
       productOrderNumber: incoming.productOrderNumber,
       marketplaceStatus: incoming.marketplaceStatus,
       collectStatus: incoming.collectStatus,
+      requestedAt: incoming.requestedAt,
+      claimType: incoming.claimType,
     });
     newCount += 1;
   }
@@ -294,4 +325,23 @@ export function applySyncedProducts(existing: ProductInfo[], incoming: Normalize
   }
 
   return { products: next, newCount, updatedCount, duplicateCount };
+}
+
+export function classifyCollectedPreview(
+  pendingReturns: ReturnItem[],
+  completedReturns: ReturnItem[],
+  collected: NormalizedReturn[]
+) {
+  const applied = applyCollectedReturns(pendingReturns, completedReturns, collected);
+  const previousIds = new Set(pendingReturns.map((item) => item.id));
+  const newItems = applied.pendingReturns.filter((item) => !previousIds.has(item.id));
+  const invoiceUpdates = applied.pendingReturns.filter((item) => {
+    const previous = pendingReturns.find((entry) => entry.id === item.id);
+    return Boolean(previous && (previous.pickupTrackingNumber || '') !== (item.pickupTrackingNumber || ''));
+  });
+  return {
+    ...applied,
+    newItems,
+    invoiceUpdates,
+  };
 }

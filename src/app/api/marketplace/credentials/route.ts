@@ -29,6 +29,7 @@ export async function GET(request: NextRequest) {
   const vault = readCredentialVault(request);
   const stored: Record<string, { marketplace: MarketplaceId; masked: Record<string, string> }> = {};
   for (const marketplace of MARKETPLACES) {
+    if (marketplace === 'zigzag') continue;
     const credentials = vaultCredentials(vault, marketplace);
     if (!credentials) continue;
     stored[marketplace] = {
@@ -52,6 +53,11 @@ export async function POST(request: NextRequest) {
 
     if (!MARKETPLACES.includes(marketplace)) {
       return withMarketplaceCors(request, NextResponse.json({ error: '지원하지 않는 판매처입니다.' }, { status: 400 }));
+    }
+    if (marketplace === 'zigzag') {
+      return withMarketplaceCors(request, NextResponse.json({
+        error: '지그재그 키는 .env.local에만 둡니다. 쿠키·브라우저에는 저장하지 않습니다.',
+      }, { status: 400 }));
     }
 
     const validationError = validateCredentials(marketplace, credentials);

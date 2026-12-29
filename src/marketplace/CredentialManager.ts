@@ -97,9 +97,7 @@ export function validateCredentials(
       return '쿠팡 Access Key, Secret Key, 판매자 ID(Vendor ID)가 필요합니다.';
     }
   } else if (marketplace === 'zigzag') {
-    if (!credentials.accessKey?.trim() || !credentials.secretKey?.trim()) {
-      return '지그재그 Access Key와 Secret Key가 필요합니다.';
-    }
+    return '지그재그 키는 .env.local의 ZIGZAG_ACCESS_KEY / ZIGZAG_SECRET_KEY만 사용합니다. 브라우저나 쿠키에 저장하지 않습니다.';
   } else if (marketplace === 'sellmate') {
     if (!credentials.domain?.trim() || !credentials.apiKey?.trim()) {
       return '셀메이트 도메인과 API Key가 필요합니다.';

@@ -26,14 +26,14 @@ export async function POST(request: NextRequest) {
     }
 
     const credentials = vaultCredentials(readCredentialVault(request), marketplace);
-    if (!credentials) {
+    if (!credentials && marketplace !== 'zigzag') {
       return withMarketplaceCors(
         request,
         NextResponse.json({ error: '저장된 인증정보가 없습니다.' }, { status: 400 })
       );
     }
 
-    const result = await getConnector(marketplace).testConnection(credentials);
+    const result = await getConnector(marketplace).testConnection(credentials || {});
     return withMarketplaceCors(request, NextResponse.json({
       marketplace,
       status: result.status,

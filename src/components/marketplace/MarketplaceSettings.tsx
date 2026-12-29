@@ -152,7 +152,7 @@ export default function MarketplaceSettings() {
   };
 
   const test = async (marketplace: MarketplaceId) => {
-    if (!stored[marketplace]) {
+    if (marketplace !== 'zigzag' && !stored[marketplace]) {
       setMessage('먼저 인증정보를 저장하세요.');
       return;
     }
@@ -256,7 +256,21 @@ export default function MarketplaceSettings() {
                 )}
                 {state?.lastError && <div className="text-red-600">{state.lastError}</div>}
               </dl>
-              {editing === marketplace ? (
+              {marketplace === 'zigzag' ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-gray-700">
+                    지그재그 키는 브라우저에 저장하지 않습니다. 이 PC의 <code>.env.local</code>에
+                    ZIGZAG_ACCESS_KEY, ZIGZAG_SECRET_KEY, ZIGZAG_API_URL만 둡니다.
+                  </p>
+                  <button
+                    className="rounded bg-emerald-600 px-3 py-2 text-white text-sm"
+                    onClick={() => test(marketplace)}
+                    disabled={busy !== null}
+                  >
+                    연결 테스트
+                  </button>
+                </div>
+              ) : editing === marketplace ? (
                 <div className="space-y-2">
                   {FIELDS[marketplace].map((field) => (
                     <label key={field.key} className="block text-sm">

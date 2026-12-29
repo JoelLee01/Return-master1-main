@@ -11,6 +11,16 @@ function qty(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 }
 
+function requestedAtIso(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const numeric = Number(value);
+  if (Number.isFinite(numeric) && numeric > 1e11) return new Date(numeric).toISOString();
+  if (Number.isFinite(numeric) && numeric > 1e9) return new Date(numeric * 1000).toISOString();
+  const parsed = new Date(String(value));
+  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  return String(value);
+}
+
 export function normalizeSmartstoreReturn(detail: any): NormalizedReturn | null {
   const order = detail?.order || {};
   const productOrder = detail?.productOrder || {};
@@ -85,10 +95,17 @@ export function normalizeCoupangReturn(receipt: any, item: any): NormalizedRetur
   };
 }
 
-export function normalizeZigzagReturn(item: any): NormalizedReturn | null {
+export function normalizeZigzagReturn(item: any, preferredType?: 'RETURN' | 'EXCHANGE'): NormalizedReturn | null {
   const requests = Array.isArray(item?.active_request_list) ? item.active_request_list : [];
-  const request = requests.find((entry: any) => text(entry?.type) === 'RETURN') || item?.active_request;
-  if (!request || (text(request.type) && text(request.type) !== 'RETURN')) return null;
+  const wanted = preferredType || 'RETURN';
+  const request =
+    requests.find((entry: any) => text(entry?.type) === wanted) ||
+    (wanted === 'RETURN' ? item?.active_request : null);
+  const requestType = text(request?.type) as 'RETURN' | 'EXCHANGE' | '';
+  if (!request || (requestType && requestType !== wanted && requestType !== 'RETURN' && requestType !== 'EXCHANGE')) {
+    return null;
+  }
+  if (requestType && requestType !== wanted) return null;
 
   const orderNumber = text(item?.order?.order_number);
   const productName = text(item?.order_item_product?.kr_name || item?.product_info?.name);
@@ -98,24 +115,62 @@ export function normalizeZigzagReturn(item: any): NormalizedReturn | null {
     text(item?.order_item_product?.kr_options || item?.product_info?.options)
   );
   const reason = text(request.requested_reason);
+  const claimType = (requestType === 'EXCHANGE' ? 'EXCHANGE' : 'RETURN') as 'RETURN' | 'EXCHANGE';
+  const pickup = text(request.invoice_number);
 
   return {
     marketplace: 'zigzag',
     claimId: text(request.order_item_request_number),
     orderNumber,
     productOrderNumber: text(item?.order_item_number),
-    customerName: text(item?.order?.orderer?.name),
+    customerName: text(item?.order?.orderer?.name || item?.order_item_receiver?.name),
+    customerPhone: text(item?.order?.orderer?.mobile_tel || item?.order_item_receiver?.contract_number) || undefined,
     productName,
     optionName,
     quantity: qty(request.requested_quantity || item?.quantity),
-    returnReason: simplifyReturnReason(reason) || reason,
+    returnReason: simplifyReturnReason(reason) || reason || (claimType === 'EXCHANGE' ? '교환' : ''),
     detailReason: reason || undefined,
-    pickupTrackingNumber: text(request.invoice_number) || undefined,
+    pickupTrackingNumber: pickup || undefined,
+    pickupShippingCompany: text(request.shipping_company) || undefined,
     marketplaceStatus: text(request.status) || undefined,
     collectStatus: text(request.collecting_type) || undefined,
-    requestedAt: request.date_requested ? String(request.date_requested) : undefined,
-    customProductCode: text(item?.order_item_product?.custom_product_code || item?.product_info?.custom_product_code) || undefined,
+    requestedAt: requestedAtIso(request.date_requested),
+    customProductCode:
+      text(
+        item?.order_item_product?.custom_product_code ||
+        item?.order_item_product?.custom_product_item_code ||
+        item?.product_info?.custom_product_code
+      ) || undefined,
+    claimType,
   };
+}
+
+export function zigzagAggregateKey(item: Pick<NormalizedReturn, 'orderNumber' | 'productName' | 'optionName' | 'claimType'>): string {
+  return [
+    item.orderNumber || '',
+    (item.productName || '').replace(/\s+/g, '').toLowerCase(),
+    (item.optionName || '').replace(/\s+/g, '').toLowerCase(),
+    item.claimType || 'RETURN',
+  ].join('|');
+}
+
+export function aggregateZigzagReturns(items: NormalizedReturn[]): NormalizedReturn[] {
+  const grouped = new Map<string, NormalizedReturn>();
+  for (const item of items) {
+    const key = zigzagAggregateKey(item);
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, { ...item });
+      continue;
+    }
+    existing.quantity = (existing.quantity || 1) + (item.quantity || 1);
+    if (!existing.pickupTrackingNumber && item.pickupTrackingNumber) {
+      existing.pickupTrackingNumber = item.pickupTrackingNumber;
+      existing.pickupShippingCompany = item.pickupShippingCompany || existing.pickupShippingCompany;
+    }
+    if (!existing.claimId && item.claimId) existing.claimId = item.claimId;
+  }
+  return [...grouped.values()];
 }
 
 export function normalizeSellmateProduct(raw: any): NormalizedProduct | null {

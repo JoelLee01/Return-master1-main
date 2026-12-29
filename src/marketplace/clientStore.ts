@@ -91,12 +91,13 @@ function authHeaders(json = true): Record<string, string> {
   return headers;
 }
 
-export async function marketplaceApi<T>(path: string, body?: unknown, method = 'POST'): Promise<T> {
+export async function marketplaceApi<T>(path: string, body?: unknown, method = 'POST', signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, {
     method,
     credentials: 'include',
     headers: authHeaders(method !== 'GET'),
     body: method === 'GET' ? undefined : JSON.stringify(body || {}),
+    signal,
   });
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {

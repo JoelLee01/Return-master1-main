@@ -52,16 +52,19 @@ export interface NormalizedReturn {
   orderNumber: string;
   productOrderNumber: string;
   customerName: string;
+  customerPhone?: string;
   productName: string;
   optionName: string;
   quantity: number;
   returnReason: string;
   detailReason?: string;
   pickupTrackingNumber?: string;
+  pickupShippingCompany?: string;
   marketplaceStatus?: string;
   collectStatus?: string;
   requestedAt?: string;
   customProductCode?: string;
+  claimType?: 'RETURN' | 'EXCHANGE';
 }
 
 export interface NormalizedProduct {

@@ -15,9 +15,7 @@ import {
 import { MarketplaceId, NormalizedProduct, NormalizedReturn, SyncRunResult } from '@/marketplace/types';
 
 const RETURN_MARKETS: { id: MarketplaceId; label: string }[] = [
-  { id: 'smartstore', label: '스마트스토어' },
   { id: 'coupang', label: '쿠팡' },
-  { id: 'zigzag', label: '지그재그' },
 ];
 
 interface Props {

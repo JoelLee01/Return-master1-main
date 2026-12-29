@@ -27,6 +27,7 @@ import {
 } from '@/utils/optionMatching';
 import { utils, read } from 'xlsx';
 import MarketplaceCollectPanel from '@/components/marketplace/MarketplaceCollectPanel';
+import ZigzagCollectButton from '@/components/marketplace/ZigzagCollectButton';
 
 // 전역 오류 처리기 재정의를 방지하는 원본 콘솔 메서드 보존
 const originalConsoleError = console.error;
@@ -5236,6 +5237,30 @@ export default function Home() {
         />
       )}
       <div className="relative z-10">
+      <div className="flex justify-end mb-4">
+        <ZigzagCollectButton
+          pendingReturns={returnState.pendingReturns}
+          completedReturns={returnState.completedReturns}
+          products={returnState.products}
+          onRegistered={(pendingReturns, newItems, nextMessage) => {
+            dispatch({
+              type: 'SET_RETURNS',
+              payload: {
+                ...returnState,
+                pendingReturns,
+              },
+            });
+            localStorage.setItem('pendingReturns', JSON.stringify(pendingReturns));
+            localStorage.setItem('lastUpdated', new Date().toISOString());
+            setMessage(nextMessage);
+            if (newItems.length > 0) {
+              setTimeout(() => {
+                autoProcessUploadedData(newItems);
+              }, 300);
+            }
+          }}
+        />
+      </div>
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
         <div className={`mb-6 p-5 rounded-lg min-h-[4rem] text-base md:text-lg flex items-center ${
