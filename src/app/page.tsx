@@ -28,6 +28,8 @@ import {
   letterSizesConflict
 } from '@/utils/optionMatching';
 import { utils, read } from 'xlsx';
+import MarketplaceCollectPanel from '@/components/marketplace/MarketplaceCollectPanel';
+import ZigzagCollectButton from '@/components/marketplace/ZigzagCollectButton';
 
 // 전역 오류 처리기 재정의를 방지하는 원본 콘솔 메서드 보존
 const originalConsoleError = console.error;
@@ -5416,6 +5418,30 @@ export default function Home() {
         />
       )}
       <div className="relative z-10">
+      <div className="flex justify-end mb-4">
+        <ZigzagCollectButton
+          pendingReturns={returnState.pendingReturns}
+          completedReturns={returnState.completedReturns}
+          products={returnState.products}
+          onRegistered={(pendingReturns, newItems, nextMessage) => {
+            dispatch({
+              type: 'SET_RETURNS',
+              payload: {
+                ...returnState,
+                pendingReturns,
+              },
+            });
+            localStorage.setItem('pendingReturns', JSON.stringify(pendingReturns));
+            localStorage.setItem('lastUpdated', new Date().toISOString());
+            setMessage(nextMessage);
+            if (newItems.length > 0) {
+              setTimeout(() => {
+                autoProcessUploadedData(newItems);
+              }, 300);
+            }
+          }}
+        />
+      </div>
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
         <div className={`mb-4 rounded-2xl px-4 py-3 text-sm md:text-base ${
@@ -5428,6 +5454,30 @@ export default function Home() {
           {message}
         </div>
       )}
+
+      <MarketplaceCollectPanel
+        pendingReturns={returnState.pendingReturns}
+        completedReturns={returnState.completedReturns}
+        products={returnState.products}
+        onReturnsApplied={(pendingReturns, nextMessage) => {
+          dispatch({
+            type: 'SET_RETURNS',
+            payload: {
+              ...returnState,
+              pendingReturns,
+            },
+          });
+          localStorage.setItem('pendingReturns', JSON.stringify(pendingReturns));
+          localStorage.setItem('lastUpdated', new Date().toISOString());
+          setMessage(nextMessage);
+        }}
+        onProductsApplied={(products, nextMessage) => {
+          dispatch({ type: 'SET_PRODUCTS', payload: products });
+          localStorage.setItem('products', JSON.stringify(products));
+          localStorage.setItem('lastUpdated', new Date().toISOString());
+          setMessage(nextMessage);
+        }}
+      />
 
       {/* 버튼 영역 */}
       <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
