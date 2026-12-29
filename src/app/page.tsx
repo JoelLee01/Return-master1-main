@@ -23,7 +23,6 @@ import { formatPersistError, restoreFailureMessage } from '@/lib/data/persistErr
 import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
 import { shouldSkipRemotePersist } from '@/lib/data/snapshotFingerprint';
 import { LoginScreen } from '@/components/LoginScreen';
-import { MigrationPrepPanel } from '@/components/MigrationPrepPanel';
 import { buildBackup, validateBackup } from '@/lib/data/backup';
 import {
   AUTO_BACKUP_LAST_DATE_KEY,
@@ -5830,7 +5829,6 @@ export default function Home() {
           </div>
         </div>
       )}
-      {centralMode && canEdit && <MigrationPrepPanel />}
       {/* 상태 메시지 표시 (알림 영역) */}
       {message && (
         <div className={`mb-4 rounded-2xl px-4 py-3 text-sm md:text-base ${
