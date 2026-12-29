@@ -18,7 +18,9 @@ import { CompletedDateCalendar } from '@/components/CompletedDateCalendar';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { canEditData } from '@/lib/auth/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
-import { loadRemoteSnapshot, receiveReturns, saveRemoteSnapshot } from '@/lib/data/returnRepository';
+import { loadRemoteSnapshot, receiveReturns, replaceRemoteSnapshot, saveRemoteSnapshot } from '@/lib/data/returnRepository';
+import { formatPersistError, restoreFailureMessage } from '@/lib/data/persistError';
+import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
 import { LoginScreen } from '@/components/LoginScreen';
 import { MigrationPrepPanel } from '@/components/MigrationPrepPanel';
 import { buildBackup, validateBackup } from '@/lib/data/backup';
@@ -741,20 +743,21 @@ export default function Home() {
       return false;
     }
     try {
-      await saveRemoteSnapshot({
+      const savedSnapshot = await saveRemoteSnapshot({
         pendingReturns: data.pendingReturns || [],
         completedReturns: data.completedReturns || [],
         products: data.products || [],
         smartStoreProducts: smartStore,
       });
       committedSnapshotRef.current = {
-        state: data,
-        smartStoreProducts: smartStore,
+        state: savedSnapshot,
+        smartStoreProducts: savedSnapshot.smartStoreProducts,
       };
       return true;
     } catch (error) {
-      console.error('중앙 DB 저장 실패:', error);
-      setMessage(`중앙 DB 저장에 실패했습니다. 다시 시도하세요: ${error instanceof Error ? error.message : String(error)}`);
+      const formatted = formatPersistError(error);
+      console.error('중앙 DB 저장 실패:', formatted);
+      setMessage(`중앙 DB 저장에 실패했습니다. 다시 시도하세요: (단계: ${formatted.stage}) ${formatted.message}`);
       return false;
     }
   };
@@ -4736,32 +4739,48 @@ export default function Home() {
     exportDate: string
   ) => {
     const previous = currentSnapshot();
+    const incomingSnapshot = {
+      pendingReturns: incoming.pendingReturns,
+      completedReturns: incoming.completedReturns,
+      products: incoming.products,
+      smartStoreProducts: smartStore,
+    };
     try {
       if (centralMode) {
-        const saved = await persistBusinessData(incoming, smartStore);
-        if (!saved) {
+        const result = await replaceRemoteSnapshot(incomingSnapshot, previous);
+        if (!result.ok) {
           dispatch({ type: 'SET_RETURNS', payload: previous });
           setSmartStoreProducts(previous.smartStoreProducts);
-          setMessage('복원에 실패해 기존 데이터를 유지합니다.');
+          setMessage(restoreFailureMessage(result));
           return;
         }
-      } else {
-        const saved = saveLocalData(incoming);
-        if (!saved) {
-          dispatch({ type: 'SET_RETURNS', payload: previous });
-          setSmartStoreProducts(previous.smartStoreProducts);
-          setMessage('복원에 실패해 기존 데이터를 유지합니다.');
-          return;
-        }
-        localStorage.setItem('smartStoreProducts', JSON.stringify(smartStore));
+        dispatch({ type: 'SET_RETURNS', payload: result.snapshot });
+        setSmartStoreProducts(result.snapshot.smartStoreProducts);
+        committedSnapshotRef.current = {
+          state: result.snapshot,
+          smartStoreProducts: result.snapshot.smartStoreProducts,
+        };
+        setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(exportDate).toLocaleString()})`);
+        return;
       }
-      dispatch({ type: 'SET_RETURNS', payload: incoming });
-      setSmartStoreProducts(smartStore);
+
+      const safe = sanitizeBusinessSnapshot(incomingSnapshot).snapshot;
+      const saved = saveLocalData(safe);
+      if (!saved) {
+        dispatch({ type: 'SET_RETURNS', payload: previous });
+        setSmartStoreProducts(previous.smartStoreProducts);
+        setMessage('복원에 실패해 기존 데이터를 유지합니다. (단계: localStorage) 저장소 용량 부족');
+        return;
+      }
+      localStorage.setItem('smartStoreProducts', JSON.stringify(safe.smartStoreProducts));
+      dispatch({ type: 'SET_RETURNS', payload: safe });
+      setSmartStoreProducts(safe.smartStoreProducts);
       setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(exportDate).toLocaleString()})`);
     } catch (error) {
+      const formatted = formatPersistError(error);
       dispatch({ type: 'SET_RETURNS', payload: previous });
       setSmartStoreProducts(previous.smartStoreProducts);
-      setMessage(`복원에 실패해 기존 데이터를 유지합니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
+      setMessage(`복원에 실패해 기존 데이터를 유지합니다. (단계: ${formatted.stage}) ${formatted.message}`);
     }
   };
 

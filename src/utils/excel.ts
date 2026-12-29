@@ -1,7 +1,10 @@
 import * as XLSX from 'xlsx';
 import { ReturnItem, ProductInfo, SmartStoreProductInfo } from '@/types/returns';
+import { generateProductItemId, generateReturnItemId, generateSmartStoreProductId } from '@/lib/data/ids';
 import { normalizeOptionForMatching, optionMatchScoreByGroups, pickBestOptionCandidate } from '@/utils/optionMatching';
 import { isReturnExcelPasswordError, unlockReturnExcelBytes } from '@/utils/returnExcelPassword';
+
+export { generateProductItemId, generateReturnItemId, generateSmartStoreProductId };
 
 // 엑셀 파일 읽기 함수
 async function readExcelFile(file: File): Promise<any> {
@@ -67,31 +70,6 @@ function sheetToJson(workbook: any): any[] {
   }
   
   return jsonData;
-}
-
-// 고유 ID 생성 함수 - 반품 아이템용
-export function generateReturnItemId(orderNumber: string, productName: string, optionName: string, quantity: number): string {
-  // 문자열 정규화
-  const normalizedOrder = (orderNumber || '').toString().trim();
-  const normalizedProduct = (productName || '').toString().trim();
-  const normalizedOption = (optionName || '').toString().trim();
-  const timestamp = Date.now();
-  // 무작위 숫자 추가로 고유성 확보
-  const random = Math.floor(Math.random() * 10000);
-  
-  return `${normalizedOrder}_${normalizedProduct.substring(0, 10)}_${normalizedOption.substring(0, 5)}_${quantity}_${timestamp}_${random}`;
-}
-
-// 고유 ID 생성 함수 - 상품 아이템용
-export function generateProductItemId(barcode: string, productName: string): string {
-  // 문자열 정규화
-  const normalizedBarcode = (barcode || '').toString().trim();
-  const normalizedProduct = (productName || '').toString().trim();
-  const timestamp = Date.now();
-  // 무작위 숫자 추가로 고유성 확보
-  const random = Math.floor(Math.random() * 10000);
-  
-  return `${normalizedBarcode}_${normalizedProduct.substring(0, 10)}_${timestamp}_${random}`;
 }
 
 /**
@@ -1701,16 +1679,6 @@ export function parseSmartStoreExcel(file: File): Promise<SmartStoreProductInfo[
     
     reader.readAsArrayBuffer(file);
   });
-}
-
-// 스마트스토어 상품 ID 생성 함수
-export function generateSmartStoreProductId(productCode: string, productName: string): string {
-  const normalizedCode = (productCode || '').toString().trim();
-  const normalizedProduct = (productName || '').toString().trim();
-  const timestamp = Date.now();
-  const random = Math.floor(Math.random() * 10000);
-  
-  return `smartstore_${normalizedCode}_${normalizedProduct.substring(0, 10)}_${timestamp}_${random}`;
 }
 
 // 스마트스토어 헤더 행 찾기 함수

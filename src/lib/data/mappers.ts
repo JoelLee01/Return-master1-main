@@ -2,6 +2,7 @@ import type { ProductInfo, ReturnItem, SmartStoreProductInfo } from '@/types/ret
 
 export interface ReturnRow {
   id: string;
+  legacy_id: string | null;
   customer_name: string;
   order_number: string;
   product_name: string;
@@ -27,6 +28,7 @@ export interface ReturnRow {
 
 export interface ProductRow {
   id: string;
+  legacy_id: string | null;
   barcode: string;
   product_name: string;
   purchase_name: string;
@@ -49,6 +51,7 @@ export interface SmartStoreRow {
 export function returnToRow(item: ReturnItem): ReturnRow {
   return {
     id: item.id,
+    legacy_id: item.legacyId || null,
     customer_name: item.customerName || '',
     order_number: item.orderNumber || '',
     product_name: item.productName || '',
@@ -76,6 +79,7 @@ export function returnToRow(item: ReturnItem): ReturnRow {
 export function rowToReturn(row: ReturnRow): ReturnItem {
   return {
     id: row.id,
+    legacyId: row.legacy_id || undefined,
     customerName: row.customer_name || '',
     orderNumber: row.order_number || '',
     productName: row.product_name || '',
@@ -103,6 +107,7 @@ export function rowToReturn(row: ReturnRow): ReturnItem {
 export function productToRow(item: ProductInfo): ProductRow {
   return {
     id: item.id,
+    legacy_id: item.legacyId || null,
     barcode: item.barcode || '',
     product_name: item.productName || '',
     purchase_name: item.purchaseName || '',
@@ -115,6 +120,7 @@ export function productToRow(item: ProductInfo): ProductRow {
 export function rowToProduct(row: ProductRow): ProductInfo {
   return {
     id: row.id,
+    legacyId: row.legacy_id || undefined,
     barcode: row.barcode || '',
     productName: row.product_name || '',
     purchaseName: row.purchase_name || '',

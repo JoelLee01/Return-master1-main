@@ -1,5 +1,6 @@
 export interface ReturnItem {
   id: string;
+  legacyId?: string;
   customerName: string;
   orderNumber: string;
   productName: string;
@@ -25,6 +26,7 @@ export interface ReturnItem {
 
 export interface ProductInfo {
   id: string;
+  legacyId?: string;
   barcode: string;
   productName: string;
   purchaseName: string;  // 사입상품명
