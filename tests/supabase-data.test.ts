@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canEditData } from '../src/lib/auth/types';
+import { resolveAdminAuthEmail } from '../src/lib/auth/adminLogin';
 import { returnToRow, rowToReturn } from '../src/lib/data/mappers';
 import { buildBackup, validateBackup } from '../src/lib/data/backup';
 import { compareBackups, previewMerge } from '../src/lib/data/migrationCompare';
@@ -91,12 +92,23 @@ test('백업 비교는 상태 충돌과 별도 반품을 구분한다', () => {
   assert.equal(separate.comparison[0]?.kind, 'separate-return');
 });
 
-test('마이그레이션 SQL은 viewer 쓰기를 막고 권한 함수를 분리한다', () => {
+test('관리자 아이디는 Auth 이메일로만 연결하고 비밀번호를 코드에 두지 않는다', () => {
+  assert.equal(resolveAdminAuthEmail('ADMIN', 'admin@example.com'), 'admin@example.com');
+  assert.equal(resolveAdminAuthEmail('viewer', 'admin@example.com'), null);
+  assert.equal(resolveAdminAuthEmail('ADMIN', ''), null);
+  const source = readFileSync(new URL('../src/lib/auth/adminLogin.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /1234/);
+});
+
+test('마이그레이션 SQL은 공개 조회와 관리자 쓰기를 분리하고 입고 이력을 두지 않는다', () => {
   const sql = readFileSync(new URL('../supabase/migrations/202612290001_return_master_schema.sql', import.meta.url), 'utf8');
   assert.match(sql, /current_staff_role/);
   assert.match(sql, /security definer/);
-  assert.match(sql, /role in \('admin', 'viewer'\)/);
+  assert.match(sql, /returns_public_select/);
+  assert.match(sql, /to anon, authenticated/);
   assert.match(sql, /returns_admin_insert/);
   assert.match(sql, /receive_returns/);
+  assert.doesNotMatch(sql, /receive_events/);
+  assert.doesNotMatch(sql, /returns_business_key_uidx/);
   assert.doesNotMatch(sql, /service_role/);
 });

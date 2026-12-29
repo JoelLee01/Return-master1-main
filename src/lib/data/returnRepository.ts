@@ -132,14 +132,6 @@ export async function receiveReturns(items: ReturnItem[], completedAt: Date, tra
   if (error) throw new Error(error.message);
 }
 
-export async function revertReturns(items: ReturnItem[]): Promise<void> {
-  const supabase = getSupabaseClient();
-  const { error } = await supabase.rpc('revert_returns', {
-    p_ids: items.map((item) => item.id),
-  });
-  if (error) throw new Error(error.message);
-}
-
 export async function restoreRemoteSnapshot(snapshot: DataSnapshot): Promise<void> {
   await saveRemoteSnapshot(snapshot);
 }

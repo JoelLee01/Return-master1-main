@@ -3,7 +3,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getSupabaseClient } from '@/lib/supabase/client';
-import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { getAdminAuthEmail, isSupabaseConfigured } from '@/lib/supabase/config';
+import { resolveAdminAuthEmail } from '@/lib/auth/adminLogin';
 import type { StaffProfile, StaffRole } from '@/lib/auth/types';
 
 interface AuthContextValue {
@@ -13,7 +14,7 @@ interface AuthContextValue {
   profile: StaffProfile | null;
   role: StaffRole | null;
   error: string;
-  signIn: (email: string, password: string) => Promise<void>;
+  signIn: (loginId: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -94,13 +95,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profile,
     role: profile?.role ?? null,
     error,
-    signIn: async (email, password) => {
+    signIn: async (loginId, password) => {
       setError('');
+      const email = resolveAdminAuthEmail(loginId, getAdminAuthEmail());
+      if (!email) {
+        const message = '관리자 아이디가 아니거나 관리자 인증 이메일이 설정되지 않았습니다.';
+        setError(message);
+        throw new Error(message);
+      }
       const supabase = getSupabaseClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
       if (signInError) {
-        setError('이메일 또는 비밀번호가 올바르지 않습니다.');
+        setError('관리자 아이디 또는 비밀번호가 올바르지 않습니다.');
         throw signInError;
+      }
+      const nextProfile = data.user ? await loadProfile(data.user.id) : null;
+      if (!nextProfile || nextProfile.role !== 'admin') {
+        await supabase.auth.signOut();
+        const message = '관리자 권한이 없는 계정입니다.';
+        setError(message);
+        throw new Error(message);
       }
     },
     signOut: async () => {

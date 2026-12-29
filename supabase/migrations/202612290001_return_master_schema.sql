@@ -72,15 +72,6 @@ create table if not exists public.returns (
   deleted_at timestamptz
 );
 
-create table if not exists public.receive_events (
-  id uuid primary key default gen_random_uuid(),
-  return_id text not null references public.returns (id),
-  tracking_number text,
-  received_by uuid,
-  received_at timestamptz not null default now(),
-  result text not null check (result in ('received', 'already', 'reverted'))
-);
-
 create table if not exists public.deletion_logs (
   id uuid primary key default gen_random_uuid(),
   target_table text not null,
@@ -112,18 +103,6 @@ create index if not exists returns_status_idx on public.returns (status) where d
 create index if not exists returns_pickup_idx on public.returns (pickup_tracking_number);
 create index if not exists returns_return_tracking_idx on public.returns (return_tracking_number);
 create index if not exists returns_order_idx on public.returns (order_number);
-create index if not exists receive_events_return_idx on public.receive_events (return_id);
-
-create unique index if not exists returns_business_key_uidx
-  on public.returns (
-    customer_name,
-    order_number,
-    (case when product_name <> '' then product_name else coalesce(purchase_name, '') end),
-    option_name,
-    (case when return_tracking_number <> '' then return_tracking_number else coalesce(pickup_tracking_number, '') end)
-  )
-  where deleted_at is null;
-
 -- 권한 조회는 staff_profiles를 다시 RLS로 읽지 않도록 security definer로 분리한다.
 create or replace function public.current_staff_role()
 returns text
@@ -138,13 +117,12 @@ as $$
 $$;
 
 revoke all on function public.current_staff_role() from public;
-grant execute on function public.current_staff_role() to authenticated;
+grant execute on function public.current_staff_role() to anon, authenticated;
 
 alter table public.staff_profiles enable row level security;
 alter table public.products enable row level security;
 alter table public.smartstore_products enable row level security;
 alter table public.returns enable row level security;
-alter table public.receive_events enable row level security;
 alter table public.deletion_logs enable row level security;
 alter table public.migration_runs enable row level security;
 
@@ -159,12 +137,10 @@ create policy staff_profiles_select_own_or_admin
 drop policy if exists staff_profiles_no_client_write on public.staff_profiles;
 
 drop policy if exists products_select_staff on public.products;
-create policy products_select_staff
-  on public.products for select to authenticated
-  using (
-    public.current_staff_role() = 'admin'
-    or (public.current_staff_role() = 'viewer' and deleted_at is null)
-  );
+drop policy if exists products_public_select on public.products;
+create policy products_public_select
+  on public.products for select to anon, authenticated
+  using (deleted_at is null or public.current_staff_role() = 'admin');
 
 drop policy if exists products_admin_insert on public.products;
 create policy products_admin_insert
@@ -183,12 +159,10 @@ create policy products_admin_delete
   using (public.current_staff_role() = 'admin');
 
 drop policy if exists smartstore_select_staff on public.smartstore_products;
-create policy smartstore_select_staff
-  on public.smartstore_products for select to authenticated
-  using (
-    public.current_staff_role() = 'admin'
-    or (public.current_staff_role() = 'viewer' and deleted_at is null)
-  );
+drop policy if exists smartstore_public_select on public.smartstore_products;
+create policy smartstore_public_select
+  on public.smartstore_products for select to anon, authenticated
+  using (deleted_at is null or public.current_staff_role() = 'admin');
 
 drop policy if exists smartstore_admin_insert on public.smartstore_products;
 create policy smartstore_admin_insert
@@ -207,12 +181,10 @@ create policy smartstore_admin_delete
   using (public.current_staff_role() = 'admin');
 
 drop policy if exists returns_select_staff on public.returns;
-create policy returns_select_staff
-  on public.returns for select to authenticated
-  using (
-    public.current_staff_role() = 'admin'
-    or (public.current_staff_role() = 'viewer' and deleted_at is null)
-  );
+drop policy if exists returns_public_select on public.returns;
+create policy returns_public_select
+  on public.returns for select to anon, authenticated
+  using (deleted_at is null or public.current_staff_role() = 'admin');
 
 drop policy if exists returns_admin_insert on public.returns;
 create policy returns_admin_insert
@@ -229,16 +201,6 @@ drop policy if exists returns_admin_delete on public.returns;
 create policy returns_admin_delete
   on public.returns for delete to authenticated
   using (public.current_staff_role() = 'admin');
-
-drop policy if exists receive_events_select_staff on public.receive_events;
-create policy receive_events_select_staff
-  on public.receive_events for select to authenticated
-  using (public.current_staff_role() in ('admin', 'viewer'));
-
-drop policy if exists receive_events_admin_insert on public.receive_events;
-create policy receive_events_admin_insert
-  on public.receive_events for insert to authenticated
-  with check (public.current_staff_role() = 'admin');
 
 drop policy if exists deletion_logs_select_admin on public.deletion_logs;
 create policy deletion_logs_select_admin
@@ -292,8 +254,6 @@ begin
 
     if found then
       updated_count := updated_count + 1;
-      insert into public.receive_events (return_id, tracking_number, received_by, result)
-      values (item->>'id', p_tracking_number, auth.uid(), 'received');
     end if;
   end loop;
 
@@ -331,8 +291,6 @@ begin
 
     if found then
       updated_count := updated_count + 1;
-      insert into public.receive_events (return_id, tracking_number, received_by, result)
-      values (target_id, null, auth.uid(), 'reverted');
     end if;
   end loop;
 
@@ -342,14 +300,16 @@ begin
 end;
 $$;
 
-grant usage on schema public to authenticated;
+grant usage on schema public to anon, authenticated;
 grant select on public.staff_profiles to authenticated;
-grant select, insert, update, delete on public.products, public.smartstore_products, public.returns, public.receive_events to authenticated;
+grant select on public.products, public.smartstore_products, public.returns to anon, authenticated;
+grant insert, update, delete on public.products, public.smartstore_products, public.returns to authenticated;
 grant select, insert on public.deletion_logs to authenticated;
 grant select, insert, update, delete on public.migration_runs to authenticated;
 revoke insert, update, delete on public.staff_profiles from authenticated, anon;
 revoke all on public.staff_profiles from anon;
-revoke all on public.products, public.smartstore_products, public.returns, public.receive_events, public.deletion_logs, public.migration_runs from anon;
+revoke insert, update, delete on public.products, public.smartstore_products, public.returns from anon;
+revoke all on public.deletion_logs, public.migration_runs from anon;
 
 revoke all on function public.receive_returns(text[], timestamptz, text, jsonb) from public;
 revoke all on function public.revert_returns(text[]) from public;

@@ -18,7 +18,8 @@ import { CompletedDateCalendar } from '@/components/CompletedDateCalendar';
 import { useAuth } from '@/lib/auth/AuthProvider';
 import { canEditData } from '@/lib/auth/types';
 import { isSupabaseConfigured } from '@/lib/supabase/config';
-import { loadRemoteSnapshot, receiveReturns, revertReturns, saveRemoteSnapshot } from '@/lib/data/returnRepository';
+import { loadRemoteSnapshot, receiveReturns, saveRemoteSnapshot } from '@/lib/data/returnRepository';
+import { LoginScreen } from '@/components/LoginScreen';
 import { buildBackup, validateBackup } from '@/lib/data/backup';
 import { MigrationPrepPanel } from '@/components/MigrationPrepPanel';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
@@ -360,6 +361,8 @@ export default function Home() {
   const { configured, role, profile, signOut } = useAuth();
   const centralMode = configured && isSupabaseConfigured();
   const canEdit = !centralMode || canEditData(role);
+  const [remoteLoadFailed, setRemoteLoadFailed] = useState(false);
+  const [remoteReady, setRemoteReady] = useState(!centralMode);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [isReturnDropActive, setIsReturnDropActive] = useState(false);
@@ -708,7 +711,7 @@ export default function Home() {
 
   const requireEdit = () => {
     if (canEdit) return true;
-    setMessage('조회 전용 계정은 데이터를 수정할 수 없습니다.');
+    setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
     return false;
   };
 
@@ -720,7 +723,7 @@ export default function Home() {
       return saveLocalData(data);
     }
     if (!canEdit) {
-      setMessage('조회 전용 계정은 데이터를 수정할 수 없습니다.');
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
       return false;
     }
     try {
@@ -920,9 +923,13 @@ export default function Home() {
     if (typeof window === 'undefined') return;
 
     if (centralMode) {
-      void applyRemoteSnapshot().catch((error) => {
+      void applyRemoteSnapshot().then(() => {
+        setRemoteLoadFailed(false);
+        setRemoteReady(true);
+      }).catch((error) => {
         console.error('중앙 데이터 조회 실패:', error);
-        setMessage(`중앙 데이터를 불러오지 못했습니다. 기존 로컬 데이터는 그대로 둡니다: ${error instanceof Error ? error.message : String(error)}`);
+        setRemoteLoadFailed(true);
+        setMessage(`중앙 DB 연결에 실패했습니다. 작업을 중단합니다. 로컬 데이터로 전환하지 않습니다: ${error instanceof Error ? error.message : String(error)}`);
       });
       return;
     }
@@ -2077,7 +2084,7 @@ export default function Home() {
   // 반품사유 상세 정보 저장
   const handleSaveDetailReason = useCallback((detailReason: string) => {
     if (!canEdit) {
-      setMessage('조회 전용 계정은 데이터를 수정할 수 없습니다.');
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
       return;
     }
     if (!currentReasonItem) return;
@@ -2324,7 +2331,7 @@ export default function Home() {
   // 전체 상품 데이터 삭제 함수
   const handleDeleteAllProducts = useCallback(() => {
     if (!canEdit) {
-      setMessage('조회 전용 계정은 데이터를 수정할 수 없습니다.');
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
       return;
     }
     console.log('전체 삭제 버튼 클릭됨');
@@ -2399,7 +2406,7 @@ export default function Home() {
   // 반품송장번호 저장 핸들러
   const handleSaveTrackingNumber = useCallback((trackingNumberInput: string) => {
     if (!canEdit) {
-      setMessage('조회 전용 계정은 데이터를 수정할 수 없습니다.');
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
       return;
     }
     if (!currentTrackingItem) return;
@@ -5599,7 +5606,7 @@ export default function Home() {
   const handleReturnDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
     setIsReturnDropActive(false);
-    if (loading) return;
+    if (loading || !canEdit) return;
 
     const files = Array.from(e.dataTransfer.files).filter(isReturnExcelFile);
     if (files.length === 0) {
@@ -5660,6 +5667,24 @@ export default function Home() {
     }
   };
 
+  if (centralMode && !remoteReady && !remoteLoadFailed) {
+    return (
+      <main className="relative min-h-screen">
+        <p className="py-10 text-center text-sm text-slate-600">중앙 데이터를 불러오는 중입니다...</p>
+      </main>
+    );
+  }
+
+  if (remoteLoadFailed) {
+    return (
+      <main className="relative min-h-screen">
+        <div className="rounded-2xl bg-rose-50 px-4 py-6 text-sm text-rose-800">
+          중앙 DB 연결에 실패했습니다. 작업을 중단합니다. 로컬 데이터로 전환하지 않습니다.
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="relative min-h-screen">
       {/* 입고 결과를 화면 전체 배경으로 알림. 요소는 위에 그대로 둔다. */}
@@ -5676,8 +5701,9 @@ export default function Home() {
       <div className="relative z-10">
       {centralMode && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700">
-          <span>{profile?.email} · {role === 'admin' ? '관리자' : '조회 전용'}</span>
-          <div className="flex gap-2">
+          <span>{role === 'admin' ? `${profile?.email} · 관리자` : '공개 조회 · 관리자 로그인 전 수정 불가'}</span>
+          <div className="flex flex-wrap items-end gap-2">
+            {role !== 'admin' && <LoginScreen />}
             <button
               type="button"
               className="rounded-full border border-slate-200 px-3 py-1.5"
@@ -5685,13 +5711,15 @@ export default function Home() {
             >
               최신 데이터 새로고침
             </button>
-            <button
-              type="button"
-              className="rounded-full border border-slate-200 px-3 py-1.5"
-              onClick={() => void signOut()}
-            >
-              로그아웃
-            </button>
+            {role === 'admin' && (
+              <button
+                type="button"
+                className="rounded-full border border-slate-200 px-3 py-1.5"
+                onClick={() => void signOut()}
+              >
+                로그아웃
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -5711,10 +5739,8 @@ export default function Home() {
 
       {/* 버튼 영역 */}
       <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-        {canEdit && (
-        <>
         <label
-          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#3b82f6] px-3 py-4 text-white shadow-sm hover:bg-[#2563eb]"
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#3b82f6] px-3 py-4 text-white shadow-sm ${canEdit ? 'cursor-pointer hover:bg-[#2563eb]' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="productFile"
         >
           <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -5730,12 +5756,12 @@ export default function Home() {
             onChange={handleProductFileUpload}
             ref={productFileRef}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
 
         <label
-          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#8b5cf6] px-3 py-4 text-white shadow-sm hover:bg-[#7c3aed]"
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#8b5cf6] px-3 py-4 text-white shadow-sm ${canEdit ? 'cursor-pointer hover:bg-[#7c3aed]' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="smartStoreFile"
         >
           <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -5752,14 +5778,16 @@ export default function Home() {
           accept=".xlsx,.xls"
           onChange={handleSmartStoreFileUpload}
           className="hidden"
-          disabled={loading}
+          disabled={loading || !canEdit}
         />
 
         <label
-          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed px-2 py-3 shadow-sm ${
-            isReturnDropActive
-              ? 'border-blue-500 bg-blue-100'
-              : 'border-blue-300 bg-[#eef5ff] hover:border-blue-400 hover:bg-[#e4efff]'
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed px-2 py-3 shadow-sm ${
+            !canEdit
+              ? 'cursor-not-allowed border-slate-200 bg-slate-100 opacity-60'
+              : isReturnDropActive
+              ? 'cursor-pointer border-blue-500 bg-blue-100'
+              : 'cursor-pointer border-blue-300 bg-[#eef5ff] hover:border-blue-400 hover:bg-[#e4efff]'
           }`}
           htmlFor="returnFile"
           onDragOver={handleReturnDragOver}
@@ -5781,11 +5809,9 @@ export default function Home() {
             onChange={handleReturnFileUpload}
             ref={returnFileRef}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
-        </>
-        )}
 
         <button
           className="flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#f5c518] px-3 py-4 text-[#3f3200] shadow-sm hover:bg-[#eab308] disabled:opacity-60"
@@ -5822,9 +5848,8 @@ export default function Home() {
         >
           데이터 백업
         </button>
-        {canEdit && (
         <label
-          className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+          className={`rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 ${canEdit ? 'cursor-pointer hover:bg-slate-50' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="restoreFile"
         >
           데이터 복원
@@ -5834,10 +5859,9 @@ export default function Home() {
             accept=".json"
             onChange={handleRestoreData}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
-        )}
         <button
           className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
           onClick={() => {
@@ -5860,7 +5884,6 @@ export default function Home() {
       
       
       {/* 수거송장번호로 입고 영역 */}
-      {canEdit && (
       <div className="mb-4 rounded-2xl bg-[#e7f6ee] p-4">
         <div className="flex flex-col gap-3 md:flex-row md:items-center">
           <div className="flex min-w-[180px] items-center gap-2 text-[#157347]">
@@ -5881,12 +5904,12 @@ export default function Home() {
               value={trackingSearch}
               onChange={(e) => setTrackingSearch(e.target.value)}
               onKeyDown={handleTrackingKeyDown}
-              disabled={isReceivingByTracking}
+              disabled={isReceivingByTracking || !canEdit}
             />
             <button
               className="rounded-xl bg-[#16a34a] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803d] disabled:opacity-50"
               onClick={handleReceiveByTracking}
-              disabled={isReceivingByTracking || !trackingSearch.trim()}
+              disabled={!canEdit || isReceivingByTracking || !trackingSearch.trim()}
             >
               {isReceivingByTracking ? '입고 중...' : '입고'}
             </button>
@@ -5935,7 +5958,6 @@ export default function Home() {
           </div>
         )}
       </div>
-      )}
       
       {/* 입고완료 반품 목록 */}
       <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -6039,7 +6061,7 @@ export default function Home() {
                       })}
                       <span className="ml-2 text-gray-600 text-sm">({items.length}개)</span>
                     </div>
-                    {canEdit && selectedCompletedItems.length > 0 && (
+                    {selectedCompletedItems.length > 0 && (
                       <div className="flex space-x-2 items-center">
                         {isMutatingCompleted && (
                           <span className="text-sm text-blue-700">처리 중...</span>
@@ -6047,21 +6069,21 @@ export default function Home() {
                         <button 
                           className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
                           className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
                           className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
@@ -6097,7 +6119,7 @@ export default function Home() {
                       />
                       <span className="ml-2 text-gray-600 text-sm">({currentDateItems.length}개)</span>
                     </div>
-                                      {canEdit && selectedCompletedItems.length > 0 && (
+                                      {selectedCompletedItems.length > 0 && (
                       <div className="flex space-x-2 items-center">
                         {isMutatingCompleted && (
                           <span className="text-sm text-blue-700">처리 중...</span>
@@ -6105,21 +6127,21 @@ export default function Home() {
                         <button 
                           className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
                           className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
                           className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
@@ -6241,12 +6263,11 @@ export default function Home() {
           ) : (
             // 셀메이트 상품 목록
             <div>
-              {canEdit && (
               <div className="mb-4 flex justify-end gap-2">
                 <button
-                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded flex items-center gap-1"
+                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded flex items-center gap-1 disabled:opacity-50"
                   onClick={handleRefreshProducts}
-                  disabled={!returnState.products || returnState.products.length === 0}
+                  disabled={!canEdit || !returnState.products || returnState.products.length === 0}
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
@@ -6254,13 +6275,13 @@ export default function Home() {
                   새로고침 (중복제거)
                 </button>
                 <button
-                  className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded"
+                  className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                   onClick={handleDeleteAllProducts}
+                  disabled={!canEdit}
                 >
                   전체 삭제 ({returnState.products?.length || 0}개)
                 </button>
               </div>
-              )}
               
               {returnState.products && returnState.products.length > 0 ? (
                 <div className="overflow-x-auto max-h-[70vh]">
