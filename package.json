@@ -10,12 +10,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "test": "npx --yes tsx --test tests/supabase-data.test.ts tests/auto-backup.test.ts tests/unicode-restore.test.ts tests/soft-delete-refresh.test.ts",
     "export": "next build && next export",
     "deploy": "npm run export && gh-pages -d out",
     "verify:zigzag-collect": "node --import tsx scripts/verify-zigzag-collect.mjs",
     "verify:option-matching": "node scripts/verify-option-matching-rules.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "@types/papaparse": "^5.3.15",
     "firebase": "^10.8.0",
     "next": "^16.1.1",
@@ -35,6 +37,7 @@
     "eslint": "^8.56.0",
     "eslint-config-next": "15.0.0",
     "officecrypto-tool": "^0.0.19",
+    "pg": "^8.23.1",
     "postcss": "^8.5.3",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.21.0",

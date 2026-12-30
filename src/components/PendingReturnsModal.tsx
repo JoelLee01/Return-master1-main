@@ -15,6 +15,7 @@ interface PendingReturnsModalProps {
   onRematchSelected: () => void;
   onItemSelect: (item: ReturnItem, checked: boolean) => void;
   PendingItemsTable: React.ComponentType<{ items: ReturnItem[] }>;
+  readOnly?: boolean;
 }
 
 const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
@@ -27,7 +28,8 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
   onDeleteSelected,
   onRematchSelected,
   onItemSelect,
-  PendingItemsTable
+  PendingItemsTable,
+  readOnly = false,
 }) => {
   return (
          <NewModal isOpen={isOpen} onClose={onClose}>
@@ -63,14 +65,16 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
                      {selectedItems.length > 0 && (
              <>
                <button 
-                 className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-md transition-colors"
+                 className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-md transition-colors disabled:opacity-50"
                  onClick={onProcessSelected}
+                 disabled={readOnly}
                >
                  선택항목 입고처리 ({selectedItems.length}개)
                </button>
                <button 
-                 className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-md transition-colors"
+                 className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded-md transition-colors disabled:opacity-50"
                  onClick={onDeleteSelected}
+                 disabled={readOnly}
                >
                  선택항목 삭제 ({selectedItems.length}개)
                </button>
@@ -79,8 +83,9 @@ const PendingReturnsModal: React.FC<PendingReturnsModalProps> = ({
           {selectedItems.length > 0 && (
             <button 
               type="button"
-              className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-md transition-colors"
+              className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-md transition-colors disabled:opacity-50"
               onClick={() => onRematchSelected()}
+              disabled={readOnly}
             >
               재매칭 ({selectedItems.length}개)
             </button>

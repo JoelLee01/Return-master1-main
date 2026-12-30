@@ -15,6 +15,24 @@ import MatchProductModal from '@/components/MatchProductModal';
 import PendingReturnsModal from '@/components/PendingReturnsModal';
 import ManualRematchModal from '@/components/ManualRematchModal';
 import { CompletedDateCalendar } from '@/components/CompletedDateCalendar';
+import { useAuth } from '@/lib/auth/AuthProvider';
+import { canEditData } from '@/lib/auth/types';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
+import { loadRemoteSnapshot, receiveReturns, replaceRemoteSnapshot, saveRemoteSnapshot } from '@/lib/data/returnRepository';
+import { formatPersistError, restoreFailureMessage } from '@/lib/data/persistError';
+import { sanitizeBusinessSnapshot } from '@/lib/data/sanitizeIds';
+import { shouldSkipRemotePersist } from '@/lib/data/snapshotFingerprint';
+import { buildBackup, validateBackup } from '@/lib/data/backup';
+import {
+  AUTO_BACKUP_LAST_DATE_KEY,
+  autoBackupFileName,
+  backupNamesToDelete,
+  downloadJsonFile,
+  isFridaySeoul,
+  seoulDateKey,
+  shouldAutoBackup,
+} from '@/lib/data/autoBackup';
+import { applyRestoreChoice, snapshotFromBackup, type RestoreChoice } from '@/lib/data/restoreChoice';
 import { matchProductData, simplifyReturnReason } from '../utils/excel';
 import { matchProductWithSmartStoreCode, doubleCheckBarcodeWithOption } from '@/utils/smartstore';
 import {
@@ -352,8 +370,16 @@ function validateKeywordSimilarity(s1: string, s2: string): boolean {
 
 export default function Home() {
   const { state: returnState, dispatch } = useReturnState();
+  const { configured, role, profile } = useAuth();
+  const centralMode = configured && isSupabaseConfigured();
+  const canEdit = !centralMode || canEditData(role);
+  const [remoteLoadFailed, setRemoteLoadFailed] = useState(false);
+  const [remoteReady, setRemoteReady] = useState(!centralMode);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+  const autoBackupRanRef = useRef(false);
+  const autoBackupDirRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const [autoBackupFolderReady, setAutoBackupFolderReady] = useState(false);
   const [isReturnDropActive, setIsReturnDropActive] = useState(false);
   // ReturnState를 위한 setter 함수 추가
   const setReturnState = (newState: ReturnState | ((prev: ReturnState) => ReturnState)) => {
@@ -392,6 +418,11 @@ export default function Home() {
   
   // 스마트스토어 상품 데이터 상태 추가
   const [smartStoreProducts, setSmartStoreProducts] = useState<SmartStoreProductInfo[]>([]);
+  const smartStoreProductsRef = useRef<SmartStoreProductInfo[]>([]);
+  const committedSnapshotRef = useRef<{ state: ReturnState; smartStoreProducts: SmartStoreProductInfo[] } | null>(null);
+  const handleRefreshRef = useRef<() => void>(() => {});
+  const remoteReadyRef = useRef(false);
+  smartStoreProductsRef.current = smartStoreProducts;
   const [smartStoreLoading, setSmartStoreLoading] = useState(false);
   
   // 통합 상품목록 모달 탭 상태
@@ -562,6 +593,7 @@ export default function Home() {
         
         dispatch({ type: 'SET_RETURNS', payload: returnData });
         setMessage(`마지막 업데이트: ${new Date(lastUpdated || '').toLocaleString()}`);
+        void maybeRunFridayAutoBackup(returnData, smartStoreProducts);
         
         // 모든 바코드가 있는 항목에 대해 더블체크 실행
         if (products.length > 0 && pendingReturns.length > 0) {
@@ -694,8 +726,78 @@ export default function Home() {
     }
   };
 
+  const requireEdit = () => {
+    if (canEdit) return true;
+    setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
+    return false;
+  };
+
+  const persistBusinessData = async (
+    data: ReturnState,
+    smartStore = smartStoreProductsRef.current
+  ): Promise<boolean> => {
+    if (!centralMode) {
+      return saveLocalData(data);
+    }
+    if (!canEdit) {
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
+      return false;
+    }
+    const incomingSnapshot = {
+      pendingReturns: data.pendingReturns || [],
+      completedReturns: data.completedReturns || [],
+      products: data.products || [],
+      smartStoreProducts: smartStore,
+    };
+    if (shouldSkipRemotePersist(incomingSnapshot, committedSnapshotRef.current)) {
+      return true;
+    }
+    try {
+      const savedSnapshot = await saveRemoteSnapshot({
+        pendingReturns: data.pendingReturns || [],
+        completedReturns: data.completedReturns || [],
+        products: data.products || [],
+        smartStoreProducts: smartStore,
+      });
+      committedSnapshotRef.current = {
+        state: savedSnapshot,
+        smartStoreProducts: savedSnapshot.smartStoreProducts,
+      };
+      return true;
+    } catch (error) {
+      const formatted = formatPersistError(error);
+      console.error('중앙 DB 저장 실패:', formatted);
+      setMessage(`중앙 DB 저장에 실패했습니다. 다시 시도하세요: (단계: ${formatted.stage}) ${formatted.message}`);
+      return false;
+    }
+  };
+
+  const applyRemoteSnapshot = async () => {
+    const snapshot = await loadRemoteSnapshot();
+    const nextState: ReturnState = {
+      pendingReturns: snapshot.pendingReturns.map(item => ({
+        ...item,
+        returnReason: simplifyReturnReason(item.returnReason),
+      })),
+      completedReturns: snapshot.completedReturns.map(item => ({
+        ...item,
+        returnReason: simplifyReturnReason(item.returnReason),
+      })),
+      products: snapshot.products,
+    };
+    dispatch({ type: 'SET_RETURNS', payload: nextState });
+    setSmartStoreProducts(snapshot.smartStoreProducts);
+    committedSnapshotRef.current = { state: nextState, smartStoreProducts: snapshot.smartStoreProducts };
+    remoteReadyRef.current = true;
+    setMessage(`중앙 데이터 조회: 입고전 ${nextState.pendingReturns.length}건, 입고완료 ${nextState.completedReturns.length}건`);
+    void maybeRunFridayAutoBackup(nextState, snapshot.smartStoreProducts);
+  };
+
   // 로컬 스토리지 크기 제한을 고려하여 데이터 저장
   const saveLocalData = (data: ReturnState) => {
+    if (centralMode) {
+      return true;
+    }
     try {
       // 우선순위에 따라 저장 (중요도 순)
       const saveWithFallback = (key: string, value: any) => {
@@ -746,49 +848,80 @@ export default function Home() {
     }
   };
 
-  // 화면 반영 뒤 저장. 용량 초과가 나도 호출한 동작이 중간에 끊기지 않게 한다.
+  // 화면 반영 뒤 저장. 중앙 DB에서는 저장 실패 시 이전 화면으로 되돌린다.
   const persistAfterUiUpdate = (next: ReturnState, successMessage: string) => {
-    try {
-      const saved = saveLocalData(next);
-      if (!saved) {
-        setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+    if (!centralMode) {
+      try {
+        const saved = saveLocalData(next);
+        if (!saved) {
+          setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+        }
+      } catch (persistError) {
+        console.error('화면 반영 후 저장 실패:', persistError);
+        setMessage(
+          `${successMessage} (화면 반영은 완료되었으나 저장에 실패했습니다: ${
+            persistError instanceof Error ? persistError.message : String(persistError)
+          })`
+        );
       }
-    } catch (persistError) {
-      console.error('화면 반영 후 저장 실패:', persistError);
-      setMessage(
-        `${successMessage} (화면 반영은 완료되었으나 저장에 실패했습니다: ${
-          persistError instanceof Error ? persistError.message : String(persistError)
-        })`
-      );
+      return;
     }
+
+    void persistBusinessData(next).then((saved) => {
+      if (saved) return;
+      const previous = committedSnapshotRef.current;
+      if (previous) {
+        dispatch({ type: 'SET_RETURNS', payload: previous.state });
+        setSmartStoreProducts(previous.smartStoreProducts);
+      }
+    });
   };
   
   // 로컬 데이터 자동 저장 함수 (Firebase 대신)
   const autoSaveLocalData = useCallback(() => {
     try {
-      // 현재 상태를 로컬 스토리지에 자동 저장
+      if (centralMode) return;
       saveLocalData(returnState);
       console.log('로컬 데이터 자동 저장 완료');
     } catch (error) {
       console.error('자동 저장 실패:', error);
     }
-  }, [returnState]);
+  }, [returnState, centralMode]);
 
-  // 데이터 변경시 자동 저장 (Firebase 대신 로컬 저장소 사용)
+  // 데이터 변경시 자동 저장. 중앙 DB 모드에서는 로컬 저장소에 업무 데이터를 쓰지 않는다.
   useEffect(() => {
-    // 데이터가 있을 때만 자동 저장 (초기 로드 시 제외)
+    if (centralMode) {
+      if (!canEdit || !remoteReadyRef.current) return;
+      const timer = setTimeout(() => {
+        void persistBusinessData(returnState, smartStoreProducts).then((saved) => {
+          if (saved) return;
+          const previous = committedSnapshotRef.current;
+          if (previous) {
+            dispatch({ type: 'SET_RETURNS', payload: previous.state });
+            setSmartStoreProducts(previous.smartStoreProducts);
+          }
+        });
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+
     if (returnState.pendingReturns.length > 0 || 
         returnState.completedReturns.length > 0 || 
         returnState.products.length > 0) {
-      
-      // 디바운스를 위한 타이머
       const timer = setTimeout(() => {
         autoSaveLocalData();
-      }, 1000); // 1초 후 저장
-      
+      }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [returnState, autoSaveLocalData]);
+  }, [returnState, smartStoreProducts, autoSaveLocalData, centralMode, canEdit]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      handleRefreshRef.current();
+    };
+    window.addEventListener('central-data-refresh', onRefresh);
+    return () => window.removeEventListener('central-data-refresh', onRefresh);
+  }, []);
 
   // 스토리지 정리 함수
   const clearStorageIfNeeded = () => {
@@ -823,19 +956,27 @@ export default function Home() {
 
   // useEffect에서 데이터 로드 - Firebase 의존성 제거
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      // 스토리지 정리
-      clearStorageIfNeeded();
-      
-      // 로컬 데이터만 로드 (Firebase 제거)
-      loadLocalData();
-      
-      // 초기 메시지 설정
-      if (!localStorage.getItem('pendingReturns') && !localStorage.getItem('completedReturns')) {
-        setMessage('로컬 저장소에서 데이터를 불러왔습니다. 엑셀 파일을 업로드하여 시작하세요.');
-      }
+    if (typeof window === 'undefined') return;
+
+    if (centralMode) {
+      void applyRemoteSnapshot().then(() => {
+        setRemoteLoadFailed(false);
+        setRemoteReady(true);
+      }).catch((error) => {
+        console.error('중앙 데이터 조회 실패:', error);
+        setRemoteLoadFailed(true);
+        setMessage(`중앙 DB 연결에 실패했습니다. 작업을 중단합니다. 로컬 데이터로 전환하지 않습니다: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      return;
     }
-  }, []);
+
+    clearStorageIfNeeded();
+    loadLocalData();
+
+    if (!localStorage.getItem('pendingReturns') && !localStorage.getItem('completedReturns')) {
+      setMessage('로컬 저장소에서 데이터를 불러왔습니다. 엑셀 파일을 업로드하여 시작하세요.');
+    }
+  }, [centralMode]);
 
   // 색상 설정 저장
   useEffect(() => {
@@ -1495,6 +1636,7 @@ export default function Home() {
 
   // 파일 업로드 핸들러 개선 - 자체상품코드 우선 매칭 및 중복 제거 로직 강화
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'returns' | 'products') => {
+    if (!requireEdit()) return;
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -1788,6 +1930,7 @@ export default function Home() {
 
   // 선택한 항목들 입고 처리
   const handleProcessSelected = () => {
+    if (!requireEdit()) return;
     if (selectedItems.length === 0) return;
     
     // 선택된 항목들 가져오기
@@ -1880,6 +2023,7 @@ export default function Home() {
 
   // 단일 항목 입고 처리
   const handleProcessSingle = (index: number) => {
+    if (!requireEdit()) return;
     // 항목 가져오기
     let itemToProcess = returnState.pendingReturns[index];
     
@@ -1975,6 +2119,10 @@ export default function Home() {
 
   // 반품사유 상세 정보 저장
   const handleSaveDetailReason = useCallback((detailReason: string) => {
+    if (!canEdit) {
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
+      return;
+    }
     if (!currentReasonItem) return;
     
     // 전체 ReturnItem 객체를 찾아서 detailReason만 업데이트
@@ -2007,7 +2155,7 @@ export default function Home() {
       completedReturns: updatedCompletedReturns,
       products: returnState.products
     }, reasonMessage);
-  }, [currentReasonItem, dispatch, persistAfterUiUpdate, returnState.completedReturns, returnState.pendingReturns, returnState.products]);
+  }, [canEdit, currentReasonItem, dispatch, persistAfterUiUpdate, returnState.completedReturns, returnState.pendingReturns, returnState.products]);
 
   // 행 스타일 설정
   const getRowStyle = (item: ReturnItem, index: number, items: ReturnItem[]) => {
@@ -2218,6 +2366,10 @@ export default function Home() {
 
   // 전체 상품 데이터 삭제 함수
   const handleDeleteAllProducts = useCallback(() => {
+    if (!canEdit) {
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
+      return;
+    }
     console.log('전체 삭제 버튼 클릭됨');
     console.log('현재 상품 수:', returnState.products?.length || 0);
     
@@ -2229,6 +2381,15 @@ export default function Home() {
     if (confirm(`정말로 모든 상품 데이터(${returnState.products.length}개)를 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.`)) {
       try {
         console.log('상품 삭제 시작');
+
+        if (centralMode) {
+          void persistBusinessData({ ...returnState, products: [] }).then((saved) => {
+            if (!saved) return;
+            dispatch({ type: 'SET_PRODUCTS', payload: [] });
+            setMessage(`모든 상품 데이터(${returnState.products.length}개)를 삭제했습니다. 기존 로컬 백업은 유지됩니다.`);
+          });
+          return;
+        }
         
         // 1. Redux 상태에서 상품 데이터 삭제
         dispatch({ type: 'SET_PRODUCTS', payload: [] });
@@ -2280,6 +2441,10 @@ export default function Home() {
   
   // 반품송장번호 저장 핸들러
   const handleSaveTrackingNumber = useCallback((trackingNumberInput: string) => {
+    if (!canEdit) {
+      setMessage('관리자 로그인 전에는 데이터를 수정할 수 없습니다.');
+      return;
+    }
     if (!currentTrackingItem) return;
     
     const updatedItem: ReturnItem = {
@@ -2327,8 +2492,30 @@ export default function Home() {
       setMessage('반품송장번호가 업데이트되었습니다.');
     }
     
-    // 로컬 스토리지 업데이트
-    saveLocalData(returnState);
+    const nextTrackingState: ReturnState = trackingNumberInput.trim()
+      ? {
+          pendingReturns: returnState.pendingReturns.filter(item => item.id !== updatedItem.id),
+          completedReturns: [...returnState.completedReturns, {
+            ...updatedItem,
+            status: 'COMPLETED' as const,
+            completedAt: new Date()
+          }],
+          products: returnState.products
+        }
+      : {
+          pendingReturns: returnState.pendingReturns.map(item => item.id === updatedItem.id ? updatedItem : item),
+          completedReturns: returnState.completedReturns,
+          products: returnState.products
+        };
+    if (centralMode) {
+      void persistBusinessData(nextTrackingState).then((saved) => {
+        if (saved) return;
+        const previous = committedSnapshotRef.current;
+        if (previous) dispatch({ type: 'SET_RETURNS', payload: previous.state });
+      });
+    } else {
+      saveLocalData(nextTrackingState);
+    }
     
     // 입력창 닫기
     setShowTrackingInput(false);
@@ -3477,19 +3664,17 @@ export default function Home() {
 
 
   // 새로고침 함수에 자체상품코드 매칭 및 중복 제거 로직 개선
-  const handleRefresh = () => {
+  const handleRefresh = async () => {
     // 기존 데이터 로딩
     setLoading(true);
     setMessage('데이터를 새로고침 중입니다...');
 
     try {
-    // 🔧 수정: 로컬 스토리지에서 최신 데이터를 먼저 불러오기
     const loadCompressedData = (key: string) => {
       const data = localStorage.getItem(key);
       if (!data) return [];
       
       try {
-        // 압축된 데이터인지 확인 (간단한 체크)
         if (data.includes('"pN"') || data.includes('"oN"') || data.includes('"cN"')) {
           return decompressData(data);
         } else {
@@ -3500,12 +3685,33 @@ export default function Home() {
         return [];
       }
     };
-    
-    // 로컬 스토리지에서 최신 데이터 불러오기
-    const storedPendingReturns = loadCompressedData('pendingReturns');
-    const storedCompletedReturns = loadCompressedData('completedReturns');
-    const storedProducts = loadCompressedData('products');
-    const storedSmartStoreProducts = loadCompressedData('smartStoreProducts');
+
+    let storedPendingReturns: ReturnItem[] = [];
+    let storedCompletedReturns: ReturnItem[] = [];
+    let storedProducts: ProductInfo[] = [];
+    let storedSmartStoreProducts: SmartStoreProductInfo[] = [];
+
+    if (centralMode) {
+      const snapshot = await loadRemoteSnapshot();
+      const nextState: ReturnState = {
+        pendingReturns: snapshot.pendingReturns,
+        completedReturns: snapshot.completedReturns,
+        products: snapshot.products,
+      };
+      dispatch({ type: 'SET_RETURNS', payload: nextState });
+      setSmartStoreProducts(snapshot.smartStoreProducts);
+      committedSnapshotRef.current = {
+        state: nextState,
+        smartStoreProducts: snapshot.smartStoreProducts,
+      };
+      setMessage(`최신 데이터 조회: 입고전 ${nextState.pendingReturns.length}건, 입고완료 ${nextState.completedReturns.length}건`);
+      return;
+    } else {
+      storedPendingReturns = loadCompressedData('pendingReturns');
+      storedCompletedReturns = loadCompressedData('completedReturns');
+      storedProducts = loadCompressedData('products');
+      storedSmartStoreProducts = loadCompressedData('smartStoreProducts');
+    }
     
     // 🔧 변수 스코프 문제 해결을 위해 상단에서 선언
     let totalRemovedCount = 0;
@@ -3668,11 +3874,13 @@ export default function Home() {
         ? `새로고침 완료: ${matchedCount}개 상품이 자동 매칭되었습니다.`
         : '새로고침 완료.';
       setMessage(refreshMessage);
-      persistAfterUiUpdate({
-        pendingReturns: matchedReturns,
-        completedReturns: finalCompletedReturns,
-        products: storedProducts
-      }, refreshMessage);
+      if (canEdit) {
+        persistAfterUiUpdate({
+          pendingReturns: matchedReturns,
+          completedReturns: finalCompletedReturns,
+          products: storedProducts
+        }, refreshMessage);
+      }
     } else {
       // 매칭 생략 시에도 최종 데이터로 상태·저장 한 번만 (자동저장이 로드 데이터로 덮어쓰지 않도록)
       dispatch({
@@ -3685,11 +3893,13 @@ export default function Home() {
       });
       const refreshMessage = '새로고침 완료.';
       setMessage(refreshMessage);
-      persistAfterUiUpdate({
-        pendingReturns: finalPendingReturns,
-        completedReturns: finalCompletedReturns,
-        products: storedProducts
-      }, refreshMessage);
+      if (canEdit) {
+        persistAfterUiUpdate({
+          pendingReturns: finalPendingReturns,
+          completedReturns: finalCompletedReturns,
+          products: storedProducts
+        }, refreshMessage);
+      }
     }
     } catch (error) {
       console.error('새로고침 오류:', error);
@@ -3698,6 +3908,7 @@ export default function Home() {
       setLoading(false);
     }
   };
+  handleRefreshRef.current = handleRefresh;
   
   // 개별 아이템으로 변환하는 함수 (그룹화 제거)
   const getIndividualItems = (items: ReturnItem[]) => {
@@ -3759,6 +3970,7 @@ export default function Home() {
 
   // 상품 데이터 새로고침 및 중복 제거 함수
   const handleRefreshProducts = () => {
+    if (!requireEdit()) return;
     setLoading(true);
     setMessage('상품 데이터 중복 제거 중입니다...');
     
@@ -4452,32 +4664,87 @@ export default function Home() {
     return item.productName || '상품명 없음';
   };
 
-  // 로컬 데이터 백업 함수 (Firebase 대신)
+  const currentSnapshot = () => ({
+    pendingReturns: returnState.pendingReturns,
+    completedReturns: returnState.completedReturns,
+    products: returnState.products,
+    smartStoreProducts: smartStoreProductsRef.current,
+  });
+
+  const maybeRunFridayAutoBackup = async (
+    data: ReturnState,
+    smartStore: SmartStoreProductInfo[]
+  ) => {
+    if (typeof window === 'undefined' || autoBackupRanRef.current) return;
+    const lastDate = localStorage.getItem(AUTO_BACKUP_LAST_DATE_KEY);
+    if (!shouldAutoBackup(new Date(), lastDate)) return;
+    autoBackupRanRef.current = true;
+
+    const backup = buildBackup({
+      pendingReturns: data.pendingReturns,
+      completedReturns: data.completedReturns,
+      products: data.products,
+      smartStoreProducts: smartStore,
+      sourceLabel: profile?.email || 'local-pc',
+    });
+    const fileName = autoBackupFileName();
+    const dir = autoBackupDirRef.current;
+    if (dir) {
+      const fileHandle = await dir.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(JSON.stringify(backup, null, 2));
+      await writable.close();
+      const names: string[] = [];
+      const entries = dir as FileSystemDirectoryHandle & { values: () => AsyncIterable<{ kind: string; name: string }> };
+      for await (const entry of entries.values()) {
+        if (entry.kind === 'file' && entry.name.includes('자동백업')) names.push(entry.name);
+      }
+      for (const extra of backupNamesToDelete(names)) {
+        await dir.removeEntry(extra);
+      }
+      localStorage.setItem(AUTO_BACKUP_LAST_DATE_KEY, seoulDateKey());
+      setMessage(`금요일 자동 백업을 폴더에 저장했습니다. 최근 12개만 보관합니다. 입고전 ${backup.counts.pendingReturns}건, 입고완료 ${backup.counts.completedReturns}건`);
+      return;
+    }
+
+    downloadJsonFile(fileName, backup);
+    localStorage.setItem(AUTO_BACKUP_LAST_DATE_KEY, seoulDateKey());
+    setMessage(`금요일 자동 백업을 내려받았습니다. 폴더를 선택하면 최근 12개를 자동 보관합니다.`);
+  };
+
+  const handlePickAutoBackupFolder = async () => {
+    const picker = window as Window & {
+      showDirectoryPicker?: (options?: { id?: string; mode?: 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
+    };
+    if (!picker.showDirectoryPicker) {
+      setMessage('이 브라우저는 폴더 저장을 지원하지 않습니다. 금요일 자동 백업은 다운로드로 저장됩니다.');
+      return;
+    }
+    try {
+      const dir = await picker.showDirectoryPicker({ id: 'return-auto-backup', mode: 'readwrite' });
+      autoBackupDirRef.current = dir;
+      setAutoBackupFolderReady(true);
+      setMessage('자동 백업 폴더를 선택했습니다. 금요일 첫 접속 때 최근 12개를 이 폴더에 보관합니다.');
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setMessage('자동 백업 폴더를 선택하지 못했습니다. 다운로드 방식으로 저장합니다.');
+    }
+  };
+
   const handleBackupData = () => {
     setLoading(true);
     setMessage('데이터를 백업 중입니다...');
     
     try {
-      // 전체 데이터 수집
-      const backupData = {
+      const backupData = buildBackup({
         pendingReturns: returnState.pendingReturns,
         completedReturns: returnState.completedReturns,
         products: returnState.products,
-        exportDate: new Date().toISOString(),
-        version: '1.0'
-      };
-      
-      // JSON 파일로 다운로드
-      const dataStr = JSON.stringify(backupData, null, 2);
-      const dataBlob = new Blob([dataStr], {type: 'application/json'});
-      const url = URL.createObjectURL(dataBlob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `반품데이터_백업_${new Date().toISOString().split('T')[0]}.json`;
-      link.click();
-      URL.revokeObjectURL(url);
-      
-      setMessage('데이터 백업이 완료되었습니다. 다운로드 폴더를 확인하세요.');
+        smartStoreProducts: smartStoreProductsRef.current,
+        sourceLabel: profile?.email || 'local-pc',
+      });
+      downloadJsonFile(`반품데이터_백업_${new Date().toISOString().split('T')[0]}.json`, backupData);
+      setMessage(`데이터 백업이 완료되었습니다. 입고전 ${backupData.counts.pendingReturns}건, 입고완료 ${backupData.counts.completedReturns}건, 상품 ${backupData.counts.products}건, 스마트스토어 ${backupData.counts.smartStoreProducts}건`);
     } catch (error) {
       console.error('백업 오류:', error);
       setMessage('데이터 백업 중 오류가 발생했습니다.');
@@ -4486,58 +4753,113 @@ export default function Home() {
     }
   };
 
-  // 데이터 복원 함수
+  const applyRestoredSnapshot = async (
+    incoming: ReturnState,
+    smartStore: SmartStoreProductInfo[],
+    exportDate: string
+  ) => {
+    const previous = currentSnapshot();
+    const incomingSnapshot = {
+      pendingReturns: incoming.pendingReturns,
+      completedReturns: incoming.completedReturns,
+      products: incoming.products,
+      smartStoreProducts: smartStore,
+    };
+    try {
+      if (centralMode) {
+        const result = await replaceRemoteSnapshot(incomingSnapshot, previous);
+        if (!result.ok) {
+          dispatch({ type: 'SET_RETURNS', payload: previous });
+          setSmartStoreProducts(previous.smartStoreProducts);
+          setMessage(restoreFailureMessage(result));
+          return;
+        }
+        dispatch({ type: 'SET_RETURNS', payload: result.snapshot });
+        setSmartStoreProducts(result.snapshot.smartStoreProducts);
+        committedSnapshotRef.current = {
+          state: result.snapshot,
+          smartStoreProducts: result.snapshot.smartStoreProducts,
+        };
+        setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(exportDate).toLocaleString()})`);
+        return;
+      }
+
+      const safe = sanitizeBusinessSnapshot(incomingSnapshot).snapshot;
+      const saved = saveLocalData(safe);
+      if (!saved) {
+        dispatch({ type: 'SET_RETURNS', payload: previous });
+        setSmartStoreProducts(previous.smartStoreProducts);
+        setMessage('복원에 실패해 기존 데이터를 유지합니다. (단계: localStorage) 저장소 용량 부족');
+        return;
+      }
+      localStorage.setItem('smartStoreProducts', JSON.stringify(safe.smartStoreProducts));
+      dispatch({ type: 'SET_RETURNS', payload: safe });
+      setSmartStoreProducts(safe.smartStoreProducts);
+      setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${new Date(exportDate).toLocaleString()})`);
+    } catch (error) {
+      const formatted = formatPersistError(error);
+      dispatch({ type: 'SET_RETURNS', payload: previous });
+      setSmartStoreProducts(previous.smartStoreProducts);
+      setMessage(`복원에 실패해 기존 데이터를 유지합니다. (단계: ${formatted.stage}) ${formatted.message}`);
+    }
+  };
+
   const handleRestoreData = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!requireEdit()) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     
     setLoading(true);
-    setMessage('백업 데이터를 복원 중입니다...');
+    setMessage('백업 데이터를 확인 중입니다...');
     
     const reader = new FileReader();
     reader.onload = (event) => {
-      try {
-        const backupData = JSON.parse(event.target?.result as string);
-        
-        // 데이터 유효성 검사
-        if (!backupData.version || !backupData.exportDate) {
-          throw new Error('유효하지 않은 백업 파일입니다.');
+      void (async () => {
+        try {
+          const checked = validateBackup(JSON.parse(event.target?.result as string));
+          if (!checked.ok) {
+            throw new Error(checked.error);
+          }
+          const backupData = checked.backup;
+          downloadJsonFile(
+            `반품데이터_복원전_백업_${new Date().toISOString().split('T')[0]}.json`,
+            buildBackup({
+              ...currentSnapshot(),
+              sourceLabel: profile?.email || 'local-pc',
+            })
+          );
+
+          const replace = window.confirm(
+            `복원 전 백업을 내려받았습니다. 입고전 ${backupData.counts.pendingReturns}건, 입고완료 ${backupData.counts.completedReturns}건, 상품 ${backupData.counts.products}건, 스마트스토어 ${backupData.counts.smartStoreProducts}건입니다.\n\n확인: 전체 교체\n취소: 기존 데이터 유지`
+          );
+          const choice: RestoreChoice = replace ? 'replace' : 'keep';
+          const current = currentSnapshot();
+          const incoming = snapshotFromBackup(backupData, current.smartStoreProducts);
+          const result = applyRestoreChoice(current, incoming, choice);
+          if (!result.applied) {
+            setMessage('기존 데이터를 유지합니다. 복원하지 않았습니다.');
+            return;
+          }
+          await applyRestoredSnapshot({
+            pendingReturns: result.next.pendingReturns,
+            completedReturns: result.next.completedReturns,
+            products: result.next.products,
+          }, result.next.smartStoreProducts, backupData.exportDate);
+        } catch (error) {
+          console.error('복원 오류:', error);
+          setMessage(`데이터 복원 중 오류가 발생했습니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
+        } finally {
+          setLoading(false);
+          e.target.value = '';
         }
-        
-        // 데이터 복원
-        const restoredData: ReturnState = {
-          pendingReturns: backupData.pendingReturns || [],
-          completedReturns: backupData.completedReturns || [],
-          products: backupData.products || []
-        };
-        
-        // 상태 업데이트
-        dispatch({ type: 'SET_RETURNS', payload: restoredData });
-        
-        // 로컬 스토리지 저장
-        saveLocalData(restoredData);
-        
-        const exportDate = new Date(backupData.exportDate).toLocaleString();
-        setMessage(`데이터 복원이 완료되었습니다. (백업 날짜: ${exportDate})`);
-        
-        console.log('데이터 복원 완료:', {
-          pendingReturns: restoredData.pendingReturns.length,
-          completedReturns: restoredData.completedReturns.length,
-          products: restoredData.products.length,
-          backupDate: exportDate
-        });
-        
-      } catch (error) {
-        console.error('복원 오류:', error);
-        setMessage(`데이터 복원 중 오류가 발생했습니다: ${error instanceof Error ? error.message : '알 수 없는 오류'}`);
-      } finally {
-        setLoading(false);
-        e.target.value = ''; // 파일 입력 초기화
-      }
+      })();
     };
     
     reader.onerror = () => {
-      setMessage('파일을 읽는 중 오류가 발생했습니다.');
+      setMessage('파일을 읽는 중 오류가 발생했습니다. 기존 데이터를 유지합니다.');
       setLoading(false);
       e.target.value = '';
     };
@@ -4547,6 +4869,10 @@ export default function Home() {
 
   // 데이터 파일 업로드 핸들러 추가
   const handleProductFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!requireEdit()) {
+      e.target.value = '';
+      return;
+    }
     if (!e.target.files || e.target.files.length === 0) return;
     
     const file = e.target.files[0];
@@ -4571,8 +4897,16 @@ export default function Home() {
         
         // 상품 목록만 저장. 반품 목록은 매칭 결과가 상태에 반영된 뒤 자동 저장된다.
         try {
-          localStorage.setItem('products', compressData(updatedProducts));
-          localStorage.setItem('lastUpdated', new Date().toISOString());
+          if (centralMode) {
+            void persistBusinessData({
+              pendingReturns: returnState.pendingReturns,
+              completedReturns: returnState.completedReturns,
+              products: updatedProducts,
+            });
+          } else {
+            localStorage.setItem('products', compressData(updatedProducts));
+            localStorage.setItem('lastUpdated', new Date().toISOString());
+          }
         } catch (persistError) {
           console.error('상품 데이터 저장 실패:', persistError);
           setMessage(`상품 데이터는 화면에 반영되었으나 저장에 실패했습니다: ${persistError instanceof Error ? persistError.message : String(persistError)}`);
@@ -4622,6 +4956,10 @@ export default function Home() {
 
   // 스마트스토어 파일 직접 업로드 핸들러
   const handleSmartStoreFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!requireEdit()) {
+      e.target.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -4632,9 +4970,14 @@ export default function Home() {
       // 엑셀 파일 파싱
       const products = await parseSmartStoreExcel(file);
       
-      // 스마트스토어 상품 데이터 저장
+      if (centralMode) {
+        const saved = await persistBusinessData(returnState, products);
+        if (!saved) return;
+      }
       setSmartStoreProducts(products);
-      localStorage.setItem('smartStoreProducts', JSON.stringify(products));
+      if (!centralMode) {
+        localStorage.setItem('smartStoreProducts', JSON.stringify(products));
+      }
       
       // 기존 반품 데이터에 스마트스토어 매칭 적용
       const unmatchedItems = returnState.pendingReturns.filter(item => !item.barcode);
@@ -4754,7 +5097,8 @@ export default function Home() {
 
   // 수거송장번호로 상품 입고 처리 개선 - 동일 수거송장번호 일괄 처리 및 수거송장번호 업데이트
   // 전역 loading 미사용: 저장 실패/예외가 나도 다른 UI가 먹통이 되지 않도록 finally로 전용 로딩만 해제
-  const handleReceiveByTracking = () => {
+  const handleReceiveByTracking = async () => {
+    if (!requireEdit()) return;
     const searchTerm = trackingSearch.trim();
     if (!searchTerm) {
       setMessage('수거송장번호를 입력해주세요.');
@@ -4849,7 +5193,17 @@ export default function Home() {
         completedReturns: updatedCompletedReturns
       };
       
-      // 1) 화면 상태 먼저 반영 — 입고 결과는 저장 성공 여부와 분리
+      if (centralMode) {
+        try {
+          await receiveReturns(completedItems, midnightToday, searchTerm);
+        } catch (persistError) {
+          setIsTrackingNumberValid(false);
+          flashReceiveResult('error');
+          setMessage(`입고 저장에 실패했습니다. 다시 시도하세요: ${persistError instanceof Error ? persistError.message : String(persistError)}`);
+          return;
+        }
+      }
+
       dispatch({
         type: 'SET_RETURNS',
         payload: nextReturnState
@@ -4885,20 +5239,27 @@ export default function Home() {
       setTrackingSearch('');
 
       // 3) 할당량 대응이 있는 저장 경로 사용 — raw setItem QuotaExceeded로 먹통 나지 않도록
-      try {
-        const saved = saveLocalData(nextReturnState);
-        if (!saved) {
+      if (!centralMode) {
+        try {
+          const saved = saveLocalData(nextReturnState);
+          if (!saved) {
+            setMessage(
+              `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다. 백업 후 저장소를 정리해주세요.)`
+            );
+          }
+        } catch (persistError) {
+          console.error('수거송장 입고 후 저장 실패:', persistError);
           setMessage(
-            `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다. 백업 후 저장소를 정리해주세요.)`
+            `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (화면 반영은 완료되었으나 저장에 실패했습니다: ${
+              persistError instanceof Error ? persistError.message : String(persistError)
+            })`
           );
         }
-      } catch (persistError) {
-        console.error('수거송장 입고 후 저장 실패:', persistError);
-        setMessage(
-          `'${searchTerm}' 수거송장번호로 ${completedItems.length}개 항목이 입고 처리되었습니다. (화면 반영은 완료되었으나 저장에 실패했습니다: ${
-            persistError instanceof Error ? persistError.message : String(persistError)
-          })`
-        );
+      } else {
+        committedSnapshotRef.current = {
+          state: nextReturnState,
+          smartStoreProducts: smartStoreProductsRef.current,
+        };
       }
     } catch (error) {
       console.error('수거송장번호 입고 처리 오류:', error);
@@ -4923,6 +5284,7 @@ export default function Home() {
 
   // 선택된 항목 삭제 핸들러
   const handleDeleteSelected = () => {
+    if (!requireEdit()) return;
     if (selectedItems.length === 0) {
       setMessage('삭제할 항목을 선택해주세요.');
       return;
@@ -4958,6 +5320,7 @@ export default function Home() {
 
   // 선택된 항목 자동 재매칭 (바코드 초기화 후 자동 매칭 재실행) - 새로고침과 유사한 동작
   const handleRematchSelected = () => {
+    if (!requireEdit()) return;
     if (selectedItems.length === 0) {
       setMessage('재매칭할 항목을 선택해주세요.');
       return;
@@ -5004,6 +5367,7 @@ export default function Home() {
 
   // 수동 재매칭 실행 핸들러
   const handleManualRematch = (itemId: string, newBarcode: string) => {
+    if (!requireEdit()) return;
     // 선택된 아이템 찾기
     const selectedItem = returnState.pendingReturns.find(item => item.id === itemId);
     if (!selectedItem) return;
@@ -5059,10 +5423,11 @@ export default function Home() {
   };
 
   // 입고완료 목록 변경 공통 처리 — 전역 loading 미사용, finally로 전용 로딩 항상 해제
-  const runCompletedListMutation = (
+  const runCompletedListMutation = async (
     successMessage: string,
     mutate: () => { pendingReturns: ReturnItem[]; completedReturns: ReturnItem[] }
-  ): boolean => {
+  ): Promise<boolean> => {
+    if (!requireEdit()) return false;
     if (mutatingCompletedRef.current) {
       setMessage('처리 중입니다. 잠시만 기다려주세요.');
       return false;
@@ -5087,13 +5452,23 @@ export default function Home() {
       setSelectAllCompleted(false);
 
       try {
-        const saved = saveLocalData({
+        const nextState = {
           ...returnState,
           pendingReturns: next.pendingReturns,
           completedReturns: next.completedReturns
-        });
-        if (!saved) {
-          setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+        };
+        if (centralMode) {
+          const saved = await persistBusinessData(nextState);
+          if (!saved) {
+            const previous = committedSnapshotRef.current;
+            if (previous) dispatch({ type: 'SET_RETURNS', payload: previous.state });
+            return false;
+          }
+        } else {
+          const saved = saveLocalData(nextState);
+          if (!saved) {
+            setMessage(`${successMessage} (저장소 용량 부족으로 일부 저장에 실패했을 수 있습니다.)`);
+          }
         }
       } catch (persistError) {
         console.error('입고완료 목록 변경 후 저장 실패:', persistError);
@@ -5212,12 +5587,12 @@ export default function Home() {
   };
 
   // 날짜 변경 처리 함수
-  const handleDateChange = (newDate: string) => {
+  const handleDateChange = async (newDate: string) => {
     if (selectedCompletedItems.length === 0) return;
     const count = selectedCompletedItems.length;
     const dateLabel = new Date(newDate).toLocaleDateString('ko-KR');
 
-    const ok = runCompletedListMutation(
+    const ok = await runCompletedListMutation(
       `${count}개 항목의 날짜가 ${dateLabel}로 변경되었습니다.`,
       () => {
         const selectedItems = selectedCompletedItems.map(index => currentDateItems[index]);
@@ -5245,6 +5620,10 @@ export default function Home() {
   // 반품 데이터 업로드. 여러 파일을 한 번에 고르거나 끌어다 놓을 수 있고,
   // 비밀번호가 있는 파일은 기존처럼 1234로 열고, 없는 파일은 그대로 읽는다.
   const processReturnFiles = async (files: File[], resetInput?: () => void) => {
+    if (!requireEdit()) {
+      resetInput?.();
+      return;
+    }
     if (files.length === 0) return;
 
     setLoading(true);
@@ -5343,7 +5722,7 @@ export default function Home() {
   const handleReturnDrop = async (e: React.DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
     setIsReturnDropActive(false);
-    if (loading) return;
+    if (loading || !canEdit) return;
 
     const files = Array.from(e.dataTransfer.files).filter(isReturnExcelFile);
     if (files.length === 0) {
@@ -5355,6 +5734,7 @@ export default function Home() {
 
   // 상품 매칭 처리 함수 — 전역 loading을 쓰지 않아 저장 실패 시에도 처리 중이 남지 않음
   const handleProductMatch = (returnItem: ReturnItem, product: ProductInfo) => {
+    if (!requireEdit()) return;
     try {
       const updatedItem = {
         ...returnItem,
@@ -5402,6 +5782,24 @@ export default function Home() {
       setShowProductMatchModal(false);
     }
   };
+
+  if (centralMode && !remoteReady && !remoteLoadFailed) {
+    return (
+      <main className="relative min-h-screen">
+        <p className="py-10 text-center text-sm text-slate-600">중앙 데이터를 불러오는 중입니다...</p>
+      </main>
+    );
+  }
+
+  if (remoteLoadFailed) {
+    return (
+      <main className="relative min-h-screen">
+        <div className="rounded-2xl bg-rose-50 px-4 py-6 text-sm text-rose-800">
+          중앙 DB 연결에 실패했습니다. 작업을 중단합니다. 로컬 데이터로 전환하지 않습니다.
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="relative min-h-screen">
@@ -5453,7 +5851,7 @@ export default function Home() {
       {/* 버튼 영역 */}
       <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-4">
         <label
-          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#3b82f6] px-3 py-4 text-white shadow-sm hover:bg-[#2563eb]"
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#3b82f6] px-3 py-4 text-white shadow-sm ${canEdit ? 'cursor-pointer hover:bg-[#2563eb]' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="productFile"
         >
           <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -5469,12 +5867,12 @@ export default function Home() {
             onChange={handleProductFileUpload}
             ref={productFileRef}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
 
         <label
-          className="flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl bg-[#8b5cf6] px-3 py-4 text-white shadow-sm hover:bg-[#7c3aed]"
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-2 rounded-2xl bg-[#8b5cf6] px-3 py-4 text-white shadow-sm ${canEdit ? 'cursor-pointer hover:bg-[#7c3aed]' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="smartStoreFile"
         >
           <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
@@ -5491,14 +5889,16 @@ export default function Home() {
           accept=".xlsx,.xls"
           onChange={handleSmartStoreFileUpload}
           className="hidden"
-          disabled={loading}
+          disabled={loading || !canEdit}
         />
 
         <label
-          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed px-2 py-3 shadow-sm ${
-            isReturnDropActive
-              ? 'border-blue-500 bg-blue-100'
-              : 'border-blue-300 bg-[#eef5ff] hover:border-blue-400 hover:bg-[#e4efff]'
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-0.5 rounded-2xl border-2 border-dashed px-2 py-3 shadow-sm ${
+            !canEdit
+              ? 'cursor-not-allowed border-slate-200 bg-slate-100 opacity-60'
+              : isReturnDropActive
+              ? 'cursor-pointer border-blue-500 bg-blue-100'
+              : 'cursor-pointer border-blue-300 bg-[#eef5ff] hover:border-blue-400 hover:bg-[#e4efff]'
           }`}
           htmlFor="returnFile"
           onDragOver={handleReturnDragOver}
@@ -5520,7 +5920,7 @@ export default function Home() {
             onChange={handleReturnFileUpload}
             ref={returnFileRef}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
 
@@ -5559,8 +5959,18 @@ export default function Home() {
         >
           데이터 백업
         </button>
+        <button
+          className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+          onClick={() => void handlePickAutoBackupFolder()}
+          disabled={loading}
+        >
+          {autoBackupFolderReady ? '자동 백업 폴더 선택됨' : '자동 백업 폴더 선택'}
+        </button>
+        {isFridaySeoul() && (
+          <span className="self-center text-xs text-slate-500">오늘은 금요일 자동 백업일입니다. 최근 12개만 보관합니다.</span>
+        )}
         <label
-          className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50"
+          className={`rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-600 ${canEdit ? 'cursor-pointer hover:bg-slate-50' : 'cursor-not-allowed opacity-50'}`}
           htmlFor="restoreFile"
         >
           데이터 복원
@@ -5570,7 +5980,7 @@ export default function Home() {
             accept=".json"
             onChange={handleRestoreData}
             className="hidden"
-            disabled={loading}
+            disabled={loading || !canEdit}
           />
         </label>
         <button
@@ -5615,12 +6025,12 @@ export default function Home() {
               value={trackingSearch}
               onChange={(e) => setTrackingSearch(e.target.value)}
               onKeyDown={handleTrackingKeyDown}
-              disabled={isReceivingByTracking}
+              disabled={isReceivingByTracking || !canEdit}
             />
             <button
               className="rounded-xl bg-[#16a34a] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#15803d] disabled:opacity-50"
               onClick={handleReceiveByTracking}
-              disabled={isReceivingByTracking || !trackingSearch.trim()}
+              disabled={!canEdit || isReceivingByTracking || !trackingSearch.trim()}
             >
               {isReceivingByTracking ? '입고 중...' : '입고'}
             </button>
@@ -5780,21 +6190,21 @@ export default function Home() {
                         <button 
                           className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
                           className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
                           className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
@@ -5838,21 +6248,21 @@ export default function Home() {
                         <button 
                           className="px-3 py-1 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                           onClick={handleRevertSelectedCompleted}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           {isMutatingCompleted ? '되돌리는 중...' : `되돌리기 (${selectedCompletedItems.length})`}
                         </button>
                         <button 
                           className="px-3 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenRematchModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           재매칭 ({selectedCompletedItems.length})
                         </button>
                         <button 
                           className="px-3 py-1 bg-green-500 hover:bg-green-600 text-white rounded disabled:opacity-50"
                           onClick={handleOpenDateChangeModal}
-                          disabled={isMutatingCompleted}
+                          disabled={!canEdit || isMutatingCompleted}
                         >
                           날짜변경 ({selectedCompletedItems.length})
                         </button>
@@ -5898,6 +6308,7 @@ export default function Home() {
         onRematchSelected={handleOpenManualRematchForPending}
         onItemSelect={handleItemSelect}
         PendingItemsTable={PendingItemsTable}
+        readOnly={!canEdit}
       />
       
       {/* 통합 상품 목록 모달 */}
@@ -5975,9 +6386,9 @@ export default function Home() {
             <div>
               <div className="mb-4 flex justify-end gap-2">
                 <button
-                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded flex items-center gap-1"
+                  className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded flex items-center gap-1 disabled:opacity-50"
                   onClick={handleRefreshProducts}
-                  disabled={!returnState.products || returnState.products.length === 0}
+                  disabled={!canEdit || !returnState.products || returnState.products.length === 0}
                 >
                   <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                     <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
@@ -5985,8 +6396,9 @@ export default function Home() {
                   새로고침 (중복제거)
                 </button>
                 <button
-                  className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded"
+                  className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white rounded disabled:opacity-50"
                   onClick={handleDeleteAllProducts}
+                  disabled={!canEdit}
                 >
                   전체 삭제 ({returnState.products?.length || 0}개)
                 </button>
